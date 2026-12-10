@@ -35,6 +35,15 @@ interface LandingHeroProps {
   onToggleTheme?: (e?: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
+const subscribeNoop = () => () => {};
+const getClientAuthSnapshot = () => {
+  if (typeof window === 'undefined') return false;
+  const hasToken = Boolean(localStorage.getItem('humanizer_token'));
+  const hasCookie = document.cookie.split(';').some((c) => c.trim().startsWith('humanizer_token='));
+  return hasToken && hasCookie;
+};
+const getServerAuthSnapshot = () => false;
+
 export default function LandingHero({
   onOpenAuth,
 }: LandingHeroProps) {
@@ -50,14 +59,14 @@ export default function LandingHero({
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annually'>('monthly');
 
   const [isScrolled, setIsScrolled] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const isAuthenticated = React.useSyncExternalStore(
+    subscribeNoop,
+    getClientAuthSnapshot,
+    getServerAuthSnapshot,
+  );
 
   React.useEffect(() => {
     if (typeof window !== 'undefined') {
-      const hasToken = Boolean(localStorage.getItem('humanizer_token'));
-      const hasCookie = document.cookie.split(';').some((c) => c.trim().startsWith('humanizer_token='));
-      setIsAuthenticated(hasToken && hasCookie);
-
       const used = localStorage.getItem('humyn_demo_used_v1');
       if (used === 'true') {
         setDemoHasHumanized(true);
