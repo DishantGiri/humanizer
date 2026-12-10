@@ -89,6 +89,5 @@ def run_benchmark(num_samples: int = 5, use_llm: bool = True):
     print(f" Total Signal Reduction:     {((avg_before - avg_after) / avg_before) * 100:.1f}%")
     print("=" * 60)
 
-
 if __name__ == "__main__":
     run_benchmark(3, use_llm=True)
