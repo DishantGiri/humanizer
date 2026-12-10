@@ -7,7 +7,7 @@ import json
 import secrets
 import logging
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timedelta
 from fastapi import APIRouter, HTTPException, Depends, Header
 from pydantic import BaseModel, Field, ConfigDict
 
@@ -48,6 +48,8 @@ class GenerateCouponRequest(BaseModel):
     prefix: str = Field("CLOAK", description="Coupon code prefix")
     quantity: int = Field(1, ge=1, le=50, description="Number of coupons to generate")
     max_uses: int = Field(1, ge=1, description="Max uses per coupon")
+    expires_at: Optional[str] = Field(None, description="Optional expiry date/datetime (YYYY-MM-DD or ISO)")
+    expires_in_days: Optional[int] = Field(None, ge=1, le=3650, description="Optional days until expiry")
 
 class CouponItem(BaseModel):
     code: str
@@ -55,8 +57,11 @@ class CouponItem(BaseModel):
     max_uses: int
     used_count: int
     is_redeemed: bool
+    is_expired: bool = False
+    status: str = "active"
     redeemed_by: Optional[str] = None
     redeemed_at: Optional[str] = None
+    expires_at: Optional[str] = None
     created_at: str
 
 class SeoSettingsUpdateRequest(BaseModel):
@@ -107,70 +112,278 @@ def format_mode_label(mode_raw: Optional[str]) -> str:
     return mapping.get(m, m.capitalize() if m else "Standard")
 
 
+def _parse_expiry_datetime(raw: Optional[str]) -> Optional[datetime]:
+    """Parse an optional expiry date/datetime string into a UTC naive datetime."""
+    if not raw or not str(raw).strip():
+        return None
+    s = str(raw).strip()
+    if s.endswith("Z"):
+        s = s[:-1]
+    if "." in s:
+        s = s.split(".", 1)[0]
+    for fmt in (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d",
+    ):
+        try:
+            dt = datetime.strptime(s, fmt)
+            if fmt == "%Y-%m-%d":
+                dt = dt.replace(hour=23, minute=59, second=59)
+            return dt
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_db_datetime(raw: Any) -> Optional[datetime]:
+    """Best-effort parser for timestamps stored in SQLite or MySQL."""
+    if not raw:
+        return None
+    if isinstance(raw, datetime):
+        return raw.replace(tzinfo=None)
+    s = str(raw).strip()
+    if not s:
+        return None
+    if s.endswith("Z"):
+        s = s[:-1]
+    if "." in s:
+        s = s.split(".", 1)[0]
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s[:19], fmt)
+        except ValueError:
+            continue
+    return None
+
+
 # ── Analytics Endpoint ──────────────────────────────────────────────────────
 
 @router.get("/analytics")
-async def get_analytics_overview(admin: UserResponse = Depends(require_admin_user)):
+async def get_analytics_overview(
+    days: int = 14,
+    admin: UserResponse = Depends(require_admin_user),
+):
     """
-    Returns platform-wide metrics, usage totals, plan breakdown, and daily activity.
+    Returns platform-wide metrics, usage totals, plan breakdown, daily trends,
+    mode/intensity distributions, top users, and recent activity.
     """
-    u_total = fetch_one("SELECT COUNT(*) as count FROM users")
-    h_total = fetch_one("SELECT COUNT(*) as count FROM history")
-    w_total = fetch_one("SELECT SUM(word_count) as total_words FROM history")
-    subs_total = fetch_one("SELECT COUNT(*) as count FROM users WHERE LOWER(TRIM(COALESCE(plan, 'free'))) NOT IN ('free', '')")
+    timeframe_days = max(7, min(days, 90))
+    now = datetime.utcnow()
+    today_date = now.date()
+    cutoff_7d = now - timedelta(days=7)
+    cutoff_30d = now - timedelta(days=30)
 
-    # Plan distribution
-    plans_raw = fetch_all("SELECT LOWER(TRIM(COALESCE(plan, 'free'))) as plan_name, COUNT(*) as count FROM users GROUP BY LOWER(TRIM(COALESCE(plan, 'free')))")
+    all_users = fetch_all("SELECT id, name, email, plan, usage_count, created_at FROM users")
+    all_history = fetch_all(
+        "SELECT id, user_id, original_text, rewritten_text, mode, level, word_count, created_at FROM history ORDER BY created_at DESC"
+    )
+    all_coupons = fetch_all("SELECT code, max_uses, used_count, redeemed_by, expires_at FROM coupons")
+
+    total_users = len(all_users)
+    total_rewrites = len(all_history)
+    total_words = sum(int(h.get("word_count") or 0) for h in all_history)
+
     plan_counts = {"free": 0, "plus": 0, "pro": 0, "enterprise": 0, "starter": 0}
-    for item in plans_raw:
-        raw_name = str(item.get("plan_name") or item.get("plan") or "free").lower().strip()
-        cnt = int(item.get("count", 0) or 0)
+    new_users_7d = 0
+    new_users_30d = 0
+    users_by_id: Dict[str, Dict[str, Any]] = {}
+    users_by_day: Dict[str, int] = {}
+
+    for u in all_users:
+        users_by_id[u["id"]] = u
+        raw_name = str(u.get("plan") or "free").lower().strip()
         if raw_name in ("pro", "pro plan"):
-            plan_counts["pro"] += cnt
+            plan_counts["pro"] += 1
         elif raw_name in ("enterprise", "enterprise plan"):
-            plan_counts["enterprise"] += cnt
+            plan_counts["enterprise"] += 1
         elif raw_name in ("plus", "plus plan"):
-            plan_counts["plus"] += cnt
+            plan_counts["plus"] += 1
         elif raw_name in ("starter", "starter plan"):
-            plan_counts["starter"] += cnt
+            plan_counts["starter"] += 1
         else:
-            plan_counts["free"] += cnt
+            plan_counts["free"] += 1
 
-    # Recent rewrites stream
-    recent_raw = fetch_all("""
-        SELECT h.id, h.original_text, h.rewritten_text, h.word_count, h.mode, h.created_at, u.name as user_name, u.email as user_email
-        FROM history h
-        LEFT JOIN users u ON h.user_id = u.id
-        ORDER BY h.created_at DESC
-        LIMIT 10
-    """)
+        u_dt = _parse_db_datetime(u.get("created_at"))
+        if u_dt:
+            if u_dt >= cutoff_7d:
+                new_users_7d += 1
+            if u_dt >= cutoff_30d:
+                new_users_30d += 1
+            day_key = u_dt.strftime("%Y-%m-%d")
+            users_by_day[day_key] = users_by_day.get(day_key, 0) + 1
 
-    recent_stream = []
-    for r in recent_raw:
-        recent_stream.append({
-            "id": r["id"],
-            "user_name": r.get("user_name") or "Anonymous",
-            "user_email": r.get("user_email") or "",
-            "original_snippet": (r["original_text"][:60] + "...") if len(r["original_text"]) > 60 else r["original_text"],
-            "rewritten_snippet": (r["rewritten_text"][:60] + "...") if len(r["rewritten_text"]) > 60 else r["rewritten_text"],
-            "word_count": r.get("word_count", 0),
-            "mode": format_mode_label(r.get("mode")),
-            "created_at": str(r["created_at"])
+    active_subscribers = (
+        plan_counts["plus"]
+        + plan_counts["starter"]
+        + plan_counts["pro"]
+        + plan_counts["enterprise"]
+    )
+    conversion_rate = round((active_subscribers / total_users) * 100, 1) if total_users > 0 else 0.0
+    estimated_mrr_usd = (
+        (plan_counts["plus"] + plan_counts["starter"]) * 1
+        + plan_counts["pro"] * 2
+        + plan_counts["enterprise"] * 5
+    )
+
+    rewrites_today = 0
+    rewrites_7d = 0
+    words_7d = 0
+    rewrites_by_day: Dict[str, int] = {}
+    words_by_day: Dict[str, int] = {}
+    mode_map: Dict[str, Dict[str, int]] = {}
+    level_map: Dict[int, int] = {1: 0, 2: 0, 3: 0}
+    user_history_agg: Dict[str, Dict[str, int]] = {}
+
+    for h in all_history:
+        wc = int(h.get("word_count") or 0)
+        h_dt = _parse_db_datetime(h.get("created_at"))
+        if h_dt:
+            if h_dt.date() == today_date:
+                rewrites_today += 1
+            if h_dt >= cutoff_7d:
+                rewrites_7d += 1
+                words_7d += wc
+            day_key = h_dt.strftime("%Y-%m-%d")
+            rewrites_by_day[day_key] = rewrites_by_day.get(day_key, 0) + 1
+            words_by_day[day_key] = words_by_day.get(day_key, 0) + wc
+
+        mode_label = format_mode_label(h.get("mode"))
+        if mode_label not in mode_map:
+            mode_map[mode_label] = {"count": 0, "words": 0}
+        mode_map[mode_label]["count"] += 1
+        mode_map[mode_label]["words"] += wc
+
+        try:
+            lvl = int(h.get("level") or 2)
+        except (TypeError, ValueError):
+            lvl = 2
+        if lvl in level_map:
+            level_map[lvl] += 1
+
+        uid = h.get("user_id")
+        if uid:
+            if uid not in user_history_agg:
+                user_history_agg[uid] = {"rewrites": 0, "words": 0}
+            user_history_agg[uid]["rewrites"] += 1
+            user_history_agg[uid]["words"] += wc
+
+    avg_words_per_rewrite = round(total_words / total_rewrites) if total_rewrites > 0 else 0
+
+    daily_trends = []
+    start_date = today_date - timedelta(days=timeframe_days - 1)
+    for offset in range(timeframe_days):
+        d = start_date + timedelta(days=offset)
+        key = d.strftime("%Y-%m-%d")
+        daily_trends.append({
+            "date": key,
+            "label": d.strftime("%b %d"),
+            "rewrites": rewrites_by_day.get(key, 0),
+            "words": words_by_day.get(key, 0),
+            "new_users": users_by_day.get(key, 0),
         })
 
-    # Coupons total
-    c_total = fetch_one("SELECT COUNT(*) as count FROM coupons")
+    mode_breakdown = []
+    for m_name, agg in sorted(mode_map.items(), key=lambda kv: (-kv[1]["count"], kv[0])):
+        pct = round((agg["count"] / total_rewrites) * 100, 1) if total_rewrites > 0 else 0.0
+        mode_breakdown.append({
+            "mode": m_name,
+            "count": agg["count"],
+            "words": agg["words"],
+            "percentage": pct,
+        })
+
+    level_labels = {1: "Light", 2: "Moderate", 3: "Heavy"}
+    level_total = sum(level_map.values())
+    level_breakdown = []
+    for lvl in (1, 2, 3):
+        cnt = level_map[lvl]
+        pct = round((cnt / level_total) * 100, 1) if level_total > 0 else 0.0
+        level_breakdown.append({
+            "level": lvl,
+            "label": level_labels[lvl],
+            "count": cnt,
+            "percentage": pct,
+        })
+
+    top_users_list = []
+    for uid, u in users_by_id.items():
+        agg = user_history_agg.get(uid)
+        rew_cnt = agg["rewrites"] if agg else int(u.get("usage_count") or 0)
+        word_cnt = agg["words"] if agg else 0
+        if rew_cnt > 0 or word_cnt > 0:
+            top_users_list.append({
+                "id": uid,
+                "name": u.get("name") or "User",
+                "email": u.get("email") or "",
+                "plan": str(u.get("plan") or "free").lower().strip(),
+                "rewrites": rew_cnt,
+                "words": word_cnt,
+            })
+    top_users_list.sort(key=lambda item: (-item["words"], -item["rewrites"], item["name"]))
+    top_users = top_users_list[:5]
+
+    active_coupons = 0
+    redeemed_coupons = 0
+    expired_coupons = 0
+    for c in all_coupons:
+        max_u = int(c.get("max_uses") or 1)
+        used_u = int(c.get("used_count") or (1 if c.get("redeemed_by") else 0))
+        is_red = bool(used_u >= max_u or (c.get("redeemed_by") and max_u <= 1))
+        exp_dt = _parse_expiry_datetime(str(c["expires_at"])) if c.get("expires_at") else None
+        is_exp = bool(exp_dt and now > exp_dt)
+        if is_red:
+            redeemed_coupons += 1
+        elif is_exp:
+            expired_coupons += 1
+        else:
+            active_coupons += 1
+
+    # Recent rewrites stream
+    recent_stream = []
+    for r in all_history[:12]:
+        u = users_by_id.get(r.get("user_id") or "")
+        orig = r.get("original_text") or ""
+        rewr = r.get("rewritten_text") or ""
+        recent_stream.append({
+            "id": r["id"],
+            "user_name": (u.get("name") if u else None) or "Anonymous",
+            "user_email": (u.get("email") if u else None) or "",
+            "original_snippet": (orig[:80] + "...") if len(orig) > 80 else orig,
+            "rewritten_snippet": (rewr[:80] + "...") if len(rewr) > 80 else rewr,
+            "word_count": r.get("word_count", 0),
+            "mode": format_mode_label(r.get("mode")),
+            "created_at": str(r["created_at"]),
+        })
 
     return {
         "stats": {
-            "total_users": u_total["count"] if u_total else 0,
-            "total_rewrites": h_total["count"] if h_total else 0,
-            "total_words": int(w_total["total_words"] or 0) if w_total and w_total["total_words"] else 0,
-            "active_subscribers": subs_total["count"] if subs_total else 0,
-            "total_coupons": c_total["count"] if c_total else 0,
+            "total_users": total_users,
+            "total_rewrites": total_rewrites,
+            "total_words": total_words,
+            "active_subscribers": active_subscribers,
+            "total_coupons": len(all_coupons),
+            "new_users_7d": new_users_7d,
+            "new_users_30d": new_users_30d,
+            "rewrites_today": rewrites_today,
+            "rewrites_7d": rewrites_7d,
+            "words_7d": words_7d,
+            "avg_words_per_rewrite": avg_words_per_rewrite,
+            "conversion_rate": conversion_rate,
+            "estimated_mrr_usd": estimated_mrr_usd,
+            "active_coupons": active_coupons,
+            "redeemed_coupons": redeemed_coupons,
+            "expired_coupons": expired_coupons,
         },
+        "timeframe_days": timeframe_days,
         "plan_breakdown": plan_counts,
-        "recent_activity": recent_stream
+        "daily_trends": daily_trends,
+        "mode_breakdown": mode_breakdown,
+        "level_breakdown": level_breakdown,
+        "top_users": top_users,
+        "recent_activity": recent_stream,
     }
 
 
@@ -304,19 +517,38 @@ async def delete_user(
 @router.get("/coupons")
 async def list_all_coupons(admin: UserResponse = Depends(require_admin_user)):
     """
-    List all generated coupons with redemption details.
+    List all generated coupons with redemption and expiry details.
     """
-    coupons_raw = fetch_all("SELECT code, plan, max_uses, used_count, redeemed_by, redeemed_at, created_at FROM coupons ORDER BY created_at DESC")
+    coupons_raw = fetch_all(
+        "SELECT code, plan, max_uses, used_count, redeemed_by, redeemed_at, expires_at, created_at FROM coupons ORDER BY created_at DESC"
+    )
+    now = datetime.utcnow()
     coupons_list = []
     for c in coupons_raw:
+        max_uses = int(c.get("max_uses") or 1)
+        used_count = int(c.get("used_count") or (1 if c.get("redeemed_by") else 0))
+        is_redeemed = bool(used_count >= max_uses or (c.get("redeemed_by") and max_uses <= 1))
+        raw_exp = str(c["expires_at"]) if c.get("expires_at") else None
+        exp_dt = _parse_expiry_datetime(raw_exp) if raw_exp else None
+        is_expired = bool(exp_dt and now > exp_dt)
+        if is_redeemed:
+            status = "redeemed"
+        elif is_expired:
+            status = "expired"
+        else:
+            status = "active"
+
         coupons_list.append({
             "code": c["code"],
             "plan": c["plan"],
-            "max_uses": c.get("max_uses", 1),
-            "used_count": c.get("used_count", 1 if c.get("redeemed_by") else 0),
-            "is_redeemed": bool(c.get("redeemed_by") or (c.get("used_count", 0) >= c.get("max_uses", 1))),
+            "max_uses": max_uses,
+            "used_count": used_count,
+            "is_redeemed": is_redeemed,
+            "is_expired": is_expired,
+            "status": status,
             "redeemed_by": c.get("redeemed_by"),
             "redeemed_at": str(c["redeemed_at"]) if c.get("redeemed_at") else None,
+            "expires_at": raw_exp,
             "created_at": str(c["created_at"])
         })
     return {"total": len(coupons_list), "coupons": coupons_list}
@@ -334,27 +566,40 @@ async def generate_coupons(
     if target_plan not in ("plus", "pro", "enterprise", "starter"):
         raise HTTPException(status_code=400, detail="Invalid plan. Must be plus, pro, or enterprise.")
 
+    now = datetime.utcnow()
+    expires_at_str: Optional[str] = None
+    if request.expires_at and request.expires_at.strip():
+        exp_dt = _parse_expiry_datetime(request.expires_at)
+        if not exp_dt:
+            raise HTTPException(status_code=400, detail="Invalid expiry date format. Use YYYY-MM-DD or YYYY-MM-DDTHH:MM.")
+        if exp_dt <= now:
+            raise HTTPException(status_code=400, detail="Expiry date must be in the future.")
+        expires_at_str = exp_dt.strftime('%Y-%m-%d %H:%M:%S')
+    elif request.expires_in_days is not None:
+        expires_at_str = (now + timedelta(days=request.expires_in_days)).strftime('%Y-%m-%d %H:%M:%S')
+
     generated_codes = []
     prefix = request.prefix.upper().strip() or "CLOAK"
-    created_at = datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
+    created_at = now.strftime('%Y-%m-%d %H:%M:%S')
 
     for _ in range(request.quantity):
         code_rand = secrets.token_hex(3).upper()
         code = f"{prefix}-{target_plan.upper()}-{code_rand}"
-        
+
         q_ins = """
-            INSERT INTO coupons (code, plan, max_uses, used_count, created_at)
-            VALUES (?, ?, ?, 0, ?)
+            INSERT INTO coupons (code, plan, max_uses, used_count, expires_at, created_at)
+            VALUES (?, ?, ?, 0, ?, ?)
         """
-        execute_query(q_ins, (code, target_plan, request.max_uses, created_at))
+        execute_query(q_ins, (code, target_plan, request.max_uses, expires_at_str, created_at))
         generated_codes.append(code)
 
-    logger.info("Admin %s generated %d coupons for plan %s", admin.email, len(generated_codes), target_plan)
+    logger.info("Admin %s generated %d coupons for plan %s (expires_at=%s)", admin.email, len(generated_codes), target_plan, expires_at_str)
     return {
         "message": f"Successfully generated {len(generated_codes)} coupon code(s).",
         "codes": generated_codes,
         "plan": target_plan,
-        "max_uses": request.max_uses
+        "max_uses": request.max_uses,
+        "expires_at": expires_at_str,
     }
 
 
@@ -431,7 +676,15 @@ async def update_admin_credentials(
         execute_query(sql, tuple(params))
 
     updated_user = fetch_one("SELECT id, name, email, plan, role, usage_count, is_first_login, avatar_url, created_at FROM users WHERE id = ?", (admin.id,))
-    new_token = create_jwt_token(updated_user["id"], updated_user["email"], updated_user["name"])
+    new_token = create_jwt_token(
+        updated_user["id"],
+        updated_user["email"],
+        updated_user["name"],
+        role=updated_user.get("role", "admin"),
+        plan=updated_user.get("plan", "free"),
+        usage_count=updated_user.get("usage_count", 0),
+    )
+    execute_query("INSERT INTO sessions (token, user_id) VALUES (?, ?)", (new_token, updated_user["id"]))
 
     return {
         "message": "Admin credentials successfully updated.",

@@ -953,12 +953,27 @@ async def redeem_coupon(
         raise HTTPException(status_code=400, detail="Please enter a valid coupon code.")
 
     coupon = fetch_one(
-        "SELECT code, plan, redeemed_by, max_uses, used_count FROM coupons WHERE UPPER(TRIM(code)) = ?",
+        "SELECT code, plan, redeemed_by, max_uses, used_count, expires_at FROM coupons WHERE UPPER(TRIM(code)) = ?",
         (code_clean,)
     )
 
     if not coupon:
         raise HTTPException(status_code=400, detail="Invalid coupon code. Please check and try again.")
+
+    raw_expires = coupon.get("expires_at")
+    if raw_expires:
+        exp_str = str(raw_expires).strip()
+        exp_dt = None
+        for fmt, slice_len in (('%Y-%m-%d %H:%M:%S', 19), ('%Y-%m-%dT%H:%M:%S', 19), ('%Y-%m-%d', 10)):
+            try:
+                exp_dt = datetime.strptime(exp_str[:slice_len], fmt)
+                if fmt == '%Y-%m-%d':
+                    exp_dt = exp_dt.replace(hour=23, minute=59, second=59)
+                break
+            except ValueError:
+                continue
+        if exp_dt and datetime.utcnow() > exp_dt:
+            raise HTTPException(status_code=400, detail="This coupon code has expired.")
 
     max_uses = int(coupon.get("max_uses") or 1)
     used_count = int(coupon.get("used_count") or (1 if coupon.get("redeemed_by") else 0))
@@ -990,7 +1005,7 @@ async def list_coupons():
     """
     List all coupon codes and their redemption status.
     """
-    coupons = fetch_all("SELECT code, plan, redeemed_by, redeemed_at, created_at FROM coupons ORDER BY created_at")
+    coupons = fetch_all("SELECT code, plan, redeemed_by, redeemed_at, expires_at, created_at FROM coupons ORDER BY created_at")
     return {
         "total": len(coupons),
         "coupons": [
@@ -1000,6 +1015,7 @@ async def list_coupons():
                 "is_redeemed": bool(c.get("redeemed_by")),
                 "redeemed_by": c.get("redeemed_by"),
                 "redeemed_at": str(c["redeemed_at"]) if c.get("redeemed_at") else None,
+                "expires_at": str(c["expires_at"]) if c.get("expires_at") else None,
                 "created_at": str(c["created_at"]),
             }
             for c in coupons

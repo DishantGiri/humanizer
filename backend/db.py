@@ -144,6 +144,7 @@ def init_db():
                     used_count INT DEFAULT 0,
                     redeemed_by VARCHAR(64) DEFAULT NULL,
                     redeemed_at DATETIME DEFAULT NULL,
+                    expires_at DATETIME DEFAULT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
                 """,
@@ -237,6 +238,10 @@ def init_db():
             except Exception:
                 pass
             try:
+                cursor.execute("ALTER TABLE coupons ADD COLUMN expires_at DATETIME DEFAULT NULL")
+            except Exception:
+                pass
+            try:
                 cursor.execute("ALTER TABLE sessions MODIFY token VARCHAR(512)")
             except Exception:
                 pass
@@ -287,6 +292,7 @@ def init_db():
                         used_count INTEGER DEFAULT 0,
                         redeemed_by TEXT DEFAULT NULL,
                         redeemed_at TIMESTAMP DEFAULT NULL,
+                        expires_at TIMESTAMP DEFAULT NULL,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
@@ -371,6 +377,10 @@ def init_db():
                     pass
                 try:
                     cursor.execute("ALTER TABLE coupons ADD COLUMN used_count INTEGER DEFAULT 0")
+                except Exception:
+                    pass
+                try:
+                    cursor.execute("ALTER TABLE coupons ADD COLUMN expires_at TIMESTAMP DEFAULT NULL")
                 except Exception:
                     pass
     finally:

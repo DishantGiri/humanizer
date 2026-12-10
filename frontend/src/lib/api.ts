@@ -786,6 +786,48 @@ export interface AdminStats {
   total_words: number;
   active_subscribers: number;
   total_coupons: number;
+  new_users_7d?: number;
+  new_users_30d?: number;
+  rewrites_today?: number;
+  rewrites_7d?: number;
+  words_7d?: number;
+  avg_words_per_rewrite?: number;
+  conversion_rate?: number;
+  estimated_mrr_usd?: number;
+  active_coupons?: number;
+  redeemed_coupons?: number;
+  expired_coupons?: number;
+}
+
+export interface AdminDailyTrend {
+  date: string;
+  label: string;
+  rewrites: number;
+  words: number;
+  new_users: number;
+}
+
+export interface AdminModeBreakdown {
+  mode: string;
+  count: number;
+  words: number;
+  percentage: number;
+}
+
+export interface AdminLevelBreakdown {
+  level: number;
+  label: string;
+  count: number;
+  percentage: number;
+}
+
+export interface AdminTopUser {
+  id: string;
+  name: string;
+  email: string;
+  plan: string;
+  rewrites: number;
+  words: number;
 }
 
 export interface AdminActivityItem {
@@ -801,7 +843,12 @@ export interface AdminActivityItem {
 
 export interface AdminAnalyticsResponse {
   stats: AdminStats;
+  timeframe_days?: number;
   plan_breakdown: Record<string, number>;
+  daily_trends?: AdminDailyTrend[];
+  mode_breakdown?: AdminModeBreakdown[];
+  level_breakdown?: AdminLevelBreakdown[];
+  top_users?: AdminTopUser[];
   recent_activity: AdminActivityItem[];
 }
 
@@ -822,13 +869,16 @@ export interface AdminCoupon {
   max_uses: number;
   used_count: number;
   is_redeemed: boolean;
-  redeemed_by?: string;
-  redeemed_at?: string;
+  is_expired?: boolean;
+  status?: 'active' | 'redeemed' | 'expired';
+  redeemed_by?: string | null;
+  redeemed_at?: string | null;
+  expires_at?: string | null;
   created_at: string;
 }
 
-export async function fetchAdminAnalytics(token: string): Promise<AdminAnalyticsResponse> {
-  const response = await fetch(`${API_BASE}/api/admin/analytics`, {
+export async function fetchAdminAnalytics(token: string, days: number = 14): Promise<AdminAnalyticsResponse> {
+  const response = await fetch(`${API_BASE}/api/admin/analytics?days=${days}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.ok) {
@@ -898,8 +948,15 @@ export async function fetchAdminCoupons(token: string): Promise<{ total: number;
 
 export async function generateAdminCoupons(
   token: string,
-  data: { plan: string; prefix?: string; quantity?: number; max_uses?: number }
-): Promise<{ message: string; codes: string[]; plan: string }> {
+  data: {
+    plan: string;
+    prefix?: string;
+    quantity?: number;
+    max_uses?: number;
+    expires_at?: string | null;
+    expires_in_days?: number | null;
+  }
+): Promise<{ message: string; codes: string[]; plan: string; expires_at?: string | null }> {
   const response = await fetch(`${API_BASE}/api/admin/coupons/generate`, {
     method: 'POST',
     headers: {
