@@ -41,6 +41,7 @@ def create_jwt_token(user_id: str, email: str, name: str, role: str = "user", pl
     payload = {
         "sub": user_id,
         "id": user_id,
+        "jti": str(uuid.uuid4()),
         "email": email,
         "name": name,
         "role": role,
@@ -470,11 +471,7 @@ async def login(request: LoginRequest):
         (email_clean,)
     )
 
-    if not user_row:
-        raise HTTPException(status_code=400, detail="Invalid email or password.")
-
-    expected_hash, _ = hash_password(request.password, user_row["salt"])
-    if expected_hash != user_row["password_hash"]:
+    if not user_row or not verify_password(request.password, user_row["password_hash"], user_row["salt"]):
         raise HTTPException(status_code=400, detail="Invalid email or password.")
 
     user_plan = user_row.get("plan", "free")
@@ -626,18 +623,30 @@ async def reset_password(request: ResetPasswordRequest):
     code_clean = request.code.strip()
 
     row = fetch_one(
-        "SELECT id FROM reset_codes WHERE email = ? AND code = ? AND purpose = 'forgot_password'",
+        "SELECT id, expires_at FROM reset_codes WHERE email = ? AND code = ? AND purpose = 'forgot_password'",
         (email_clean, code_clean)
     )
     if not row:
         raise HTTPException(status_code=400, detail="Invalid or expired reset code. Please try again.")
+
+    raw_expires = row.get("expires_at")
+    if raw_expires:
+        try:
+            exp_dt = datetime.strptime(str(raw_expires)[:19], '%Y-%m-%d %H:%M:%S')
+            if datetime.utcnow() > exp_dt:
+                execute_query("DELETE FROM reset_codes WHERE id = ?", (row["id"],))
+                raise HTTPException(status_code=400, detail="Invalid or expired reset code. Please try again.")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
 
     user_row = fetch_one("SELECT id, name, email FROM users WHERE email = ?", (email_clean,))
     if not user_row:
         raise HTTPException(status_code=404, detail="User account not found.")
 
     new_hash, new_salt = hash_password(request.new_password)
-    execute_query("UPDATE users SET password_hash = ?, salt = ? WHERE email = ?", (new_hash, new_salt, email_clean))
+    execute_query("UPDATE users SET password_hash = ?, salt = ?, email_verified = 1 WHERE email = ?", (new_hash, new_salt, email_clean))
     execute_query("DELETE FROM reset_codes WHERE id = ?", (row["id"],))
 
     send_password_changed_notice(email_clean, user_row["name"])
@@ -760,7 +769,7 @@ async def google_auth(request: GoogleAuthRequest):
     is_pro_domain = PRO_PERK_DOMAIN_KEYWORD in email_clean.split("@")[-1]
 
     user_row = fetch_one(
-        "SELECT id, name, email, plan, role, usage_count, avatar_url, created_at FROM users WHERE email = ?",
+        "SELECT id, name, email, plan, role, email_verified, usage_count, avatar_url, created_at FROM users WHERE email = ?",
         (email_clean,)
     )
 
@@ -771,6 +780,8 @@ async def google_auth(request: GoogleAuthRequest):
             plan = "pro"
         else:
             plan = user_row.get("plan", "free")
+        if user_row.get("email_verified") != 1:
+            execute_query("UPDATE users SET email_verified = 1 WHERE id = ?", (user_id,))
         if avatar_url and not user_row.get("avatar_url"):
             execute_query("UPDATE users SET avatar_url = ? WHERE id = ?", (avatar_url, user_id))
         role = user_row.get("role", "user")
@@ -785,8 +796,8 @@ async def google_auth(request: GoogleAuthRequest):
         usage_count = 0
 
         execute_query(
-            """INSERT INTO users (id, name, email, password_hash, salt, plan, usage_count, avatar_url, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)""",
+            """INSERT INTO users (id, name, email, password_hash, salt, plan, role, email_verified, usage_count, avatar_url, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, 'user', 1, 0, ?, ?)""",
             (user_id, name_clean, email_clean, pwd_hash, salt, plan, avatar_url, created_at)
         )
 

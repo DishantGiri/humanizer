@@ -20,9 +20,9 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  const authRoutes = ['/', '/login', '/register'];
+  const authRoutes = ['/login', '/register'];
 
-  // If user has an active session token and tries to access /, /login, or /register (and no redirect param), redirect to /dashboard
+  // If user has an active session token and tries to access /login or /register (and no redirect param), redirect to /dashboard
   if (token && authRoutes.includes(pathname) && !request.nextUrl.searchParams.get('redirect')) {
     return NextResponse.redirect(new URL('/dashboard', request.url));
   }
@@ -36,5 +36,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/', '/login', '/register', '/dashboard/:path*', '/admin/:path*', '/admin'],
+  matcher: ['/login', '/register', '/dashboard/:path*', '/admin/:path*', '/admin'],
 };

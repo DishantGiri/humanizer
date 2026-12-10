@@ -50,9 +50,14 @@ export default function LandingHero({
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annually'>('monthly');
 
   const [isScrolled, setIsScrolled] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
 
   React.useEffect(() => {
     if (typeof window !== 'undefined') {
+      const hasToken = Boolean(localStorage.getItem('humanizer_token'));
+      const hasCookie = document.cookie.split(';').some((c) => c.trim().startsWith('humanizer_token='));
+      setIsAuthenticated(hasToken && hasCookie);
+
       const used = localStorage.getItem('humyn_demo_used_v1');
       if (used === 'true') {
         setDemoHasHumanized(true);
@@ -308,13 +313,21 @@ export default function LandingHero({
           <div className="landing-nav__actions">
             <ThemeToggle size="md" />
 
-            <Link href="/login" className="landing-nav__login-btn" style={{ textDecoration: 'none' }}>
-              Log in
-            </Link>
+            {isAuthenticated ? (
+              <Link href="/dashboard" className="landing-nav__cta-pill" style={{ textDecoration: 'none' }}>
+                Go to Dashboard
+              </Link>
+            ) : (
+              <>
+                <Link href="/login" className="landing-nav__login-btn" style={{ textDecoration: 'none' }}>
+                  Log in
+                </Link>
 
-            <Link href="/register" className="landing-nav__cta-pill" style={{ textDecoration: 'none' }}>
-              Try for free
-            </Link>
+                <Link href="/register" className="landing-nav__cta-pill" style={{ textDecoration: 'none' }}>
+                  Try for free
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </nav>

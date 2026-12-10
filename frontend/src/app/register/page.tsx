@@ -29,8 +29,12 @@ export default function RegisterPage() {
     document.documentElement.setAttribute('data-theme', savedTheme);
 
     const token = localStorage.getItem('humanizer_token');
-    if (token) {
+    const hasCookie = document.cookie.split(';').some((c) => c.trim().startsWith('humanizer_token='));
+    if (token && hasCookie) {
       router.replace('/dashboard');
+    } else if (token && !hasCookie) {
+      localStorage.removeItem('humanizer_token');
+      localStorage.removeItem('humanizer_user');
     }
   }, [router]);
 

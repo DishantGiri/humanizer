@@ -6,13 +6,29 @@ import unittest
 from unittest.mock import patch, MagicMock
 from fastapi import HTTPException
 import asyncio
+import json
 import sys
 import os
+import uuid
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from mailer import get_smtp_config
-from routes.auth import register, RegisterRequest, resend_verification, ResendVerificationRequest
+from routes.auth import (
+    register,
+    RegisterRequest,
+    resend_verification,
+    ResendVerificationRequest,
+    google_auth,
+    GoogleAuthRequest,
+    forgot_password,
+    ForgotPasswordRequest,
+    reset_password,
+    ResetPasswordRequest,
+    login,
+    LoginRequest,
+)
 from db import execute_query, fetch_one, init_db
 
 
@@ -20,12 +36,19 @@ class TestAuthAndSMTP(unittest.TestCase):
     def setUp(self):
         init_db()
         self.test_email = "test_duplicate_user@example.com"
-        execute_query("DELETE FROM reset_codes WHERE email = ?", (self.test_email,))
-        execute_query("DELETE FROM users WHERE email = ?", (self.test_email,))
+        self.oauth_email = "test_oauth_user@example.com"
+        self._cleanup_emails([self.test_email, self.oauth_email])
 
     def tearDown(self):
-        execute_query("DELETE FROM reset_codes WHERE email = ?", (self.test_email,))
-        execute_query("DELETE FROM users WHERE email = ?", (self.test_email,))
+        self._cleanup_emails([self.test_email, self.oauth_email])
+
+    def _cleanup_emails(self, emails):
+        for email in emails:
+            user = fetch_one("SELECT id FROM users WHERE email = ?", (email,))
+            if user:
+                execute_query("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
+            execute_query("DELETE FROM reset_codes WHERE email = ?", (email,))
+            execute_query("DELETE FROM users WHERE email = ?", (email,))
 
     def test_app_password_space_stripping(self):
         """Ensure Google App Passwords formatted with spaces like 'abcd efgh ijkl mnop' are sanitized."""
@@ -95,6 +118,117 @@ class TestAuthAndSMTP(unittest.TestCase):
         self.assertEqual(cm400.exception.status_code, 400)
 
         loop.close()
+
+    def _mock_google_urlopen(self, payload: dict):
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps(payload).encode("utf-8")
+        mock_ctx = MagicMock()
+        mock_ctx.__enter__.return_value = mock_resp
+        mock_ctx.__exit__.return_value = False
+        return mock_ctx
+
+    def test_oauth_user_can_reset_password_and_login_with_email_password(self):
+        """An OAuth user can set a password via forgot/reset password and log in with both password and Google."""
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            payload = {
+                "email": self.oauth_email,
+                "name": "OAuth User",
+                "picture": "https://example.com/p.png",
+            }
+            with patch("urllib.request.urlopen", return_value=self._mock_google_urlopen(payload)):
+                auth_res = loop.run_until_complete(google_auth(GoogleAuthRequest(credential="fake-token")))
+
+            self.assertEqual(auth_res.user.email, self.oauth_email)
+            self.assertTrue(auth_res.token)
+
+            user_row = fetch_one("SELECT email_verified FROM users WHERE email = ?", (self.oauth_email,))
+            self.assertIsNotNone(user_row)
+            self.assertEqual(user_row["email_verified"], 1)
+
+            # Registering with the same OAuth email must be blocked
+            with self.assertRaises(HTTPException) as cm_reg:
+                loop.run_until_complete(
+                    register(RegisterRequest(name="Imposter", email=self.oauth_email, password="Password123!"))
+                )
+            self.assertEqual(cm_reg.exception.status_code, 400)
+            self.assertIn("already exists", cm_reg.exception.detail)
+
+            # Request forgot password reset code
+            with patch("routes.auth.send_forgot_password_email", return_value=True):
+                loop.run_until_complete(forgot_password(ForgotPasswordRequest(email=self.oauth_email)))
+
+            code_row = fetch_one(
+                "SELECT code FROM reset_codes WHERE email = ? AND purpose = 'forgot_password'",
+                (self.oauth_email,),
+            )
+            self.assertIsNotNone(code_row)
+
+            # Set password via reset_password
+            with patch("routes.auth.send_password_changed_notice", return_value=True):
+                loop.run_until_complete(
+                    reset_password(
+                        ResetPasswordRequest(
+                            email=self.oauth_email,
+                            code=code_row["code"],
+                            new_password="NewPassword123!",
+                        )
+                    )
+                )
+
+            # Log in with email and the newly set password
+            login_res = loop.run_until_complete(
+                login(LoginRequest(email=self.oauth_email, password="NewPassword123!"))
+            )
+            self.assertEqual(login_res.user.email, self.oauth_email)
+            self.assertTrue(login_res.token)
+
+            # Log in via Google OAuth again, then verify password login still works
+            with patch("urllib.request.urlopen", return_value=self._mock_google_urlopen(payload)):
+                oauth_again = loop.run_until_complete(google_auth(GoogleAuthRequest(credential="fake-token")))
+            self.assertEqual(oauth_again.user.email, self.oauth_email)
+
+            login_again = loop.run_until_complete(
+                login(LoginRequest(email=self.oauth_email, password="NewPassword123!"))
+            )
+            self.assertEqual(login_again.user.email, self.oauth_email)
+            self.assertTrue(login_again.token)
+        finally:
+            loop.close()
+
+    def test_reset_password_rejects_expired_code(self):
+        """Expired reset codes must be rejected with HTTP 400."""
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            payload = {
+                "email": self.oauth_email,
+                "name": "OAuth User",
+                "picture": "https://example.com/p.png",
+            }
+            with patch("urllib.request.urlopen", return_value=self._mock_google_urlopen(payload)):
+                loop.run_until_complete(google_auth(GoogleAuthRequest(credential="fake-token")))
+
+            expired_at = (datetime.utcnow() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+            execute_query(
+                "INSERT INTO reset_codes (id, email, code, purpose, expires_at) VALUES (?, ?, ?, 'forgot_password', ?)",
+                (str(uuid.uuid4()), self.oauth_email, "123456", expired_at),
+            )
+
+            with self.assertRaises(HTTPException) as cm_exp:
+                loop.run_until_complete(
+                    reset_password(
+                        ResetPasswordRequest(
+                            email=self.oauth_email,
+                            code="123456",
+                            new_password="NewPassword123!",
+                        )
+                    )
+                )
+            self.assertEqual(cm_exp.exception.status_code, 400)
+        finally:
+            loop.close()
 
 
 if __name__ == "__main__":

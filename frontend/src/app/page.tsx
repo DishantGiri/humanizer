@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import LandingHero from '@/components/LandingHero';
@@ -12,13 +12,6 @@ export default function Home() {
   const router = useRouter();
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
-
-  useEffect(() => {
-    const token = localStorage.getItem('humanizer_token');
-    if (token) {
-      router.replace('/dashboard');
-    }
-  }, [router]);
 
   const handleAuthSuccess = (u: UserType, t: string) => {
     localStorage.setItem('humanizer_token', t);

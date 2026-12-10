@@ -188,6 +188,7 @@ export default function DashboardPage() {
     const savedUser = localStorage.getItem('humanizer_user');
 
     if (!savedToken) {
+      document.cookie = `humanizer_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax`;
       setAuthChecking(false);
       router.replace('/login');
       return;
