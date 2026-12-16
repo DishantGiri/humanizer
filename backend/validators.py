@@ -35,9 +35,12 @@ def evaluate_statistical_profile(text: str) -> Dict[str, Any]:
         return {
             "avg_sentence_length": 0.0,
             "sentence_length_stdev": 0.0,
+            "cv": 0.0,
+            "spread": 0,
             "burstiness_ratio": 0.0,
             "function_word_ratio": 0.0,
             "mean_word_length": 0.0,
+            "participial_tails": 0,
             "total_words": 0,
             "total_sentences": 0
         }
@@ -51,13 +54,15 @@ def evaluate_statistical_profile(text: str) -> Dict[str, Any]:
     total_words = len(words)
     total_sentences = max(1, len(sentences))
 
-    # 1. Avg sentence length & stdev
+    # 1. Avg sentence length, stdev, CV, spread
     avg_sent_len = round(total_words / total_sentences, 1)
     sent_lens = [len(re.findall(r"[a-zA-Z']+", s)) for s in sentences]
     sent_stdev = round(statistics.stdev(sent_lens), 1) if len(sent_lens) > 1 else 0.0
+    cv = round(sent_stdev / max(avg_sent_len, 1.0), 2)
+    spread = (max(sent_lens) - min(sent_lens)) if sent_lens else 0
 
-    # 2. Burstiness ratio (% of sentences with <= 7 words)
-    short_sentences = sum(1 for l in sent_lens if l <= 7)
+    # 2. Burstiness ratio (% of sentences with <= 8 words)
+    short_sentences = sum(1 for l in sent_lens if l <= 8)
     burstiness_ratio = round(short_sentences / total_sentences, 2)
 
     # 3. Function word ratio
@@ -68,12 +73,22 @@ def evaluate_statistical_profile(text: str) -> Dict[str, Any]:
     total_chars = sum(len(w) for w in words)
     mean_word_len = round(total_chars / max(1, total_words), 2)
 
+    # 5. Trailing participial tails
+    part_tails = len(re.findall(
+        r',\s*(?:ensuring|enabling|allowing|fostering|highlighting|leading|making|creating|providing|resulting|driving|enhancing|improving|promoting|supporting|offering)\b',
+        text,
+        re.IGNORECASE,
+    ))
+
     return {
         "avg_sentence_length": avg_sent_len,
         "sentence_length_stdev": sent_stdev,
+        "cv": cv,
+        "spread": spread,
         "burstiness_ratio": burstiness_ratio,
         "function_word_ratio": func_ratio,
         "mean_word_length": mean_word_len,
+        "participial_tails": part_tails,
         "total_words": total_words,
         "total_sentences": total_sentences
     }
@@ -89,20 +104,20 @@ def validate_human_statistics(text: str) -> Tuple[bool, str, Dict[str, Any]]:
         return True, "Short snippet, stats skipped.", stats
 
     issues = []
-    if stats["avg_sentence_length"] > 18.0:
-        issues.append(f"Avg sentence length too high ({stats['avg_sentence_length']} words, max target 18.0)")
+    if stats["avg_sentence_length"] > 24.0:
+        issues.append(f"Avg sentence length too high ({stats['avg_sentence_length']} words, max target 24.0)")
 
-    if stats["burstiness_ratio"] < 0.20 and stats["total_sentences"] >= 3:
-        issues.append(f"Low burstiness ({int(stats['burstiness_ratio']*100)}% micro-sentences, target >= 20%)")
+    if stats["total_sentences"] >= 4 and stats["cv"] < 0.36 and stats["sentence_length_stdev"] < 5.0:
+        issues.append(f"Low sentence length variation (CV {stats['cv']}, stdev {stats['sentence_length_stdev']}, target CV >= 0.36)")
 
-    if stats["total_sentences"] >= 4 and stats["sentence_length_stdev"] < 3.5:
-        issues.append(f"Low sentence length variation (stdev {stats['sentence_length_stdev']}, target >= 3.5)")
+    if stats["function_word_ratio"] < 0.33:
+        issues.append(f"Low function word ratio ({int(stats['function_word_ratio']*100)}% function words, target >= 33%)")
 
-    if stats["function_word_ratio"] < 0.35:
-        issues.append(f"Low function word ratio ({int(stats['function_word_ratio']*100)}% function words, target >= 35%)")
+    if stats["mean_word_length"] > 5.9:
+        issues.append(f"High mean word length ({stats['mean_word_length']} chars, target <= 5.9)")
 
-    if stats["mean_word_length"] > 5.8:
-        issues.append(f"High mean word length ({stats['mean_word_length']} chars, target <= 5.8)")
+    if stats["participial_tails"] >= 2:
+        issues.append(f"Contains {stats['participial_tails']} AI participial tail clauses")
 
     # Check for robotic formulaic transition markers
     robotic_matches = re.findall(r'\b(?:furthermore|in conclusion|moreover|to sum up|in summary|notably|importantly|consequently)\b', text, re.IGNORECASE)

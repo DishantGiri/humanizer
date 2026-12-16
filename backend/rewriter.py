@@ -54,6 +54,9 @@ _REASONING_MODELS: set[str] = {
     "qwen/qwen3.6-27b",
 }
 
+# Models/endpoints that reject frequency_penalty or presence_penalty
+_NO_PENALTY_MODELS: set[str] = set()
+
 
 def get_next_gemini_key() -> tuple[int, str]:
     """
@@ -121,7 +124,14 @@ class TextRewriter:
         self.openrouter_model = OPENROUTER_MODEL
         self.openrouter_base_url = OPENROUTER_BASE_URL.rstrip("/")
 
-    def _call_openrouter(self, messages: list[dict], model: Optional[str] = None, temperature: float = 1.3) -> str:
+    def _call_openrouter(
+        self,
+        messages: list[dict],
+        model: Optional[str] = None,
+        temperature: float = 1.15,
+        frequency_penalty: Optional[float] = None,
+        presence_penalty: Optional[float] = None,
+    ) -> str:
         """
         Call OpenRouter OpenAI-compatible chat completions API.
         """
@@ -136,14 +146,24 @@ class TextRewriter:
             "HTTP-Referer": "https://cloakwriter.app",
             "X-Title": "CloakWriter Humanizer",
         }
-        payload = {
+        payload: Dict[str, Any] = {
             "model": target_model,
             "messages": messages,
             "temperature": temperature,
         }
+        if target_model not in _NO_PENALTY_MODELS:
+            if frequency_penalty is not None:
+                payload["frequency_penalty"] = frequency_penalty
+            if presence_penalty is not None:
+                payload["presence_penalty"] = presence_penalty
 
         try:
             resp = httpx.post(url, headers=headers, json=payload, timeout=API_TIMEOUT)
+            if resp.status_code == 400 and ("frequency_penalty" in payload or "presence_penalty" in payload):
+                _NO_PENALTY_MODELS.add(target_model)
+                payload.pop("frequency_penalty", None)
+                payload.pop("presence_penalty", None)
+                resp = httpx.post(url, headers=headers, json=payload, timeout=API_TIMEOUT)
             resp.raise_for_status()
             data = resp.json()
             content = data["choices"][0]["message"]["content"]
@@ -242,7 +262,10 @@ class TextRewriter:
         messages: list[dict],
         model: Optional[str] = None,
         key_idx_override: Optional[int] = None,
-        temperature: float = 1.3,
+        temperature: float = 1.15,
+        frequency_penalty: Optional[float] = None,
+        presence_penalty: Optional[float] = None,
+        top_p: float = 0.95,
     ) -> str:
         """
         Make a multi-turn chat completion call to Groq API using key rotation.
@@ -280,16 +303,37 @@ class TextRewriter:
             extra_body["reasoning_format"] = "hidden"
             logger.debug("Groq reasoning model '%s': setting reasoning_format=hidden, max_tok=%d (est_input=%d)", target_model, max_tok, est_input_tokens)
 
+        create_kwargs: Dict[str, Any] = {
+            "model": target_model,
+            "messages": messages,
+            "temperature": temp,
+            "max_tokens": max_tok,
+            "top_p": top_p,
+            "timeout": API_TIMEOUT,
+            "extra_body": extra_body if extra_body else None,
+        }
+        if target_model not in _NO_PENALTY_MODELS:
+            if frequency_penalty is not None:
+                create_kwargs["frequency_penalty"] = frequency_penalty
+            if presence_penalty is not None:
+                create_kwargs["presence_penalty"] = presence_penalty
+
         try:
-            response = groq_client.chat.completions.create(
-                model=target_model,
-                messages=messages,
-                temperature=temp,
-                max_tokens=max_tok,
-                top_p=0.95,
-                timeout=API_TIMEOUT,
-                extra_body=extra_body if extra_body else None,
-            )
+            try:
+                response = groq_client.chat.completions.create(**create_kwargs)
+            except Exception as param_err:
+                err_lower = str(param_err).lower()
+                if (
+                    ("frequency_penalty" in create_kwargs or "presence_penalty" in create_kwargs)
+                    and ("frequency_penalty" in err_lower or "presence_penalty" in err_lower or "unsupported" in err_lower)
+                ):
+                    _NO_PENALTY_MODELS.add(target_model)
+                    create_kwargs.pop("frequency_penalty", None)
+                    create_kwargs.pop("presence_penalty", None)
+                    response = groq_client.chat.completions.create(**create_kwargs)
+                else:
+                    raise
+
             content = response.choices[0].message.content
             if not content:
                 raise RewriteError(f"Groq API (Key #{key_num}, model {target_model}) returned an empty response.")
@@ -316,7 +360,16 @@ class TextRewriter:
         except Exception as ex:
             raise RewriteError(f"Groq API Error (Key #{key_num}, model {target_model}): {ex}")
 
-    def _call_groq(self, system_prompt: str, user_prompt: str, model: Optional[str] = None, key_idx_override: Optional[int] = None) -> str:
+    def _call_groq(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        model: Optional[str] = None,
+        key_idx_override: Optional[int] = None,
+        temperature: float = 1.15,
+        frequency_penalty: Optional[float] = 0.45,
+        presence_penalty: Optional[float] = 0.30,
+    ) -> str:
         """
         Make a call to Groq API using key pool rotation across configured Groq keys.
         """
@@ -324,12 +377,27 @@ class TextRewriter:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
-        return self._call_groq_messages(messages, model=model, key_idx_override=key_idx_override, temperature=1.1)
+        return self._call_groq_messages(
+            messages,
+            model=model,
+            key_idx_override=key_idx_override,
+            temperature=temperature,
+            frequency_penalty=frequency_penalty,
+            presence_penalty=presence_penalty,
+        )
 
-    def _call_llm(self, system_prompt: str, user_prompt: str) -> str:
+    def _call_llm(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 1.15,
+        frequency_penalty: Optional[float] = 0.45,
+        presence_penalty: Optional[float] = 0.30,
+        prefer_fallback_model: bool = False,
+    ) -> str:
         """
         Main LLM dispatcher for single-turn system/user queries:
-        1. Tries Groq API (Llama 3.3 70B -> Qwen fallback) across all Groq keys.
+        1. Tries Groq API (primary/fallback model order configurable for cross-model diversity) across all Groq keys.
         2. Tries OpenRouter if configured.
         3. Fallback to Gemini API key pool rotation if all Groq/OpenRouter attempts fail.
         """
@@ -338,16 +406,24 @@ class TextRewriter:
             with _counter_lock:
                 start_k_idx = (_groq_request_counter // 5) % len(GROQ_API_KEYS)
 
-            # Ordered by preference: primary configured model, fallback model
+            ordered = [self.groq_fallback, self.groq_model] if prefer_fallback_model else [self.groq_model, self.groq_fallback]
             groq_models = []
-            for m in [self.groq_model, self.groq_fallback]:
+            for m in ordered:
                 if m and m not in groq_models:
                     groq_models.append(m)
             for offset in range(len(GROQ_API_KEYS)):
                 current_k_idx = (start_k_idx + offset) % len(GROQ_API_KEYS)
                 for g_model in groq_models:
                     try:
-                        res = self._call_groq(system_prompt, user_prompt, model=g_model, key_idx_override=current_k_idx)
+                        res = self._call_groq(
+                            system_prompt,
+                            user_prompt,
+                            model=g_model,
+                            key_idx_override=current_k_idx,
+                            temperature=temperature,
+                            frequency_penalty=frequency_penalty,
+                            presence_penalty=presence_penalty,
+                        )
                         return res
                     except RewriteError as groq_err:
                         logger.warning("Groq Key #%d (%s) attempt failed: %s", current_k_idx + 1, g_model, groq_err)
@@ -356,10 +432,15 @@ class TextRewriter:
         if self.openrouter_api_key:
             try:
                 logger.info("Calling OpenRouter LLM inference (%s)", self.openrouter_model)
-                res = self._call_openrouter([
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ], temperature=0.9)
+                res = self._call_openrouter(
+                    [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    temperature=min(max(temperature, 0.2), 1.3),
+                    frequency_penalty=frequency_penalty,
+                    presence_penalty=presence_penalty,
+                )
                 return res
             except Exception as or_err:
                 logger.warning("OpenRouter attempt failed: %s", or_err)
@@ -451,11 +532,24 @@ class TextRewriter:
 
     def rewrite(self, text: str, mode: RewriteMode, level: RewriteLevel) -> str:
         """
-        Rewrite the text using the specified mode and level.
-        Applies a high-fidelity rewrite pass, and for Heavy (Level 3) an optional polish pass.
+        Rewrite the text using the specified mode and level with level-scaled sampling.
         """
+        level_val = level.value if hasattr(level, 'value') else int(level)
+        if level_val == 1:
+            temp, freq_p, pres_p = 0.95, 0.25, 0.15
+        elif level_val == 3:
+            temp, freq_p, pres_p = 1.28, 0.55, 0.35
+        else:
+            temp, freq_p, pres_p = 1.15, 0.45, 0.30
+
         system_prompt, user_prompt = build_rewrite_prompt(text, mode, level)
-        pass1_result = self._call_llm(system_prompt, user_prompt)
+        pass1_result = self._call_llm(
+            system_prompt,
+            user_prompt,
+            temperature=temp,
+            frequency_penalty=freq_p,
+            presence_penalty=pres_p,
+        )
 
         # Question guardrail: Ensure conversational questions are rewritten as questions, never answered
         if is_question_text(text):
@@ -475,45 +569,33 @@ class TextRewriter:
                     f"Output ONLY the rewritten question ending with '?'."
                 )
                 try:
-                    corrected_res = self._call_llm(correction_system, correction_user)
+                    corrected_res = self._call_llm(
+                        correction_system,
+                        correction_user,
+                        temperature=0.8,
+                        frequency_penalty=0.1,
+                        presence_penalty=0.0,
+                    )
                     if corrected_res and corrected_res.strip():
                         pass1_result = corrected_res.strip().strip('"\'')
                 except Exception as corr_err:
                     logger.warning("Question paraphrase correction call failed: %s", corr_err)
 
-        level_val = level.value if hasattr(level, 'value') else int(level)
-        # For Heavy (Level 3), run a copyediting naturalization polish if text is substantial
-        if level_val == 3 and len(text.split()) >= 35:
-            logger.info("Running Pass 2 naturalization polish for Level 3 Heavy rewrite")
-            pass2_system = (
-                "You are a master human author and senior copyeditor.\n"
-                "Review the draft rewrite and polish it into crisp, authentic, beautifully paced human writing.\n"
-                "POLISHING RULES:\n"
-                "1. SENTENCE SIMPLICITY & BURSTINESS: Maximum 20 words per sentence. Never write convoluted run-ons. Mix short punchy sentences (4-9 words) with medium statements (10-18 words).\n"
-                "2. STRIP ALL AI TELLS: Remove copula avoidance ('serves as', 'stands as' -> 'is'), superficial -ing participle chains, and formulaic transitions ('Furthermore', 'Moreover', 'In conclusion', 'Notably', 'Importantly').\n"
-                "3. ZERO GENERIC LANGUAGE: Ban empty nouns ('aspects', 'factors', 'elements', 'components', 'solutions', 'things') and weak verbs ('utilize', 'facilitate', 'implement'). Use concrete words.\n"
-                "4. ZERO POLITE / NARRATOR BOILERPLATE: Strip 'she thanked', 'he thanked', 'expressed gratitude', 'took the time to', 'proceeded to', 'was able to'. State actions directly.\n"
-                "5. ZERO EM DASHES & ZERO SEMICOLONS: Use standard commas, periods, or hyphens (-).\n"
-                "6. 100% FACTUAL FIDELITY: Strictly preserve all real facts, names, dates, numbers, and domain concepts. Never invent new claims or inject unrelated topics.\n"
-                "7. OUTPUT: Return ONLY the final polished text without preambles or notes."
-            )
-            pass2_user = f'Draft text to polish:\n"{pass1_result}"'
-            try:
-                pass2_result = self._call_llm(pass2_system, pass2_user)
-                if pass2_result and len(pass2_result.split()) >= int(len(text.split()) * 0.7):
-                    return extract_final_output(pass2_result)
-            except Exception as ex:
-                logger.warning("Pass 2 naturalization pass failed, using Pass 1 output: %s", ex)
-
         return extract_final_output(pass1_result)
 
     def grammar_polish(self, text: str) -> str:
         """
-        Run a grammar-only polish pass on the text.
+        Run a surgical grammar-only polish pass without re-smoothing perplexity.
         """
         system_prompt, user_prompt = build_grammar_prompt(text)
         try:
-            return self._call_llm(system_prompt, user_prompt)
+            return self._call_llm(
+                system_prompt,
+                user_prompt,
+                temperature=0.25,
+                frequency_penalty=0.0,
+                presence_penalty=0.0,
+            )
         except RewriteError:
             logger.warning("Grammar polish failed, returning text as-is.")
             return text

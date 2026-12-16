@@ -108,12 +108,24 @@ class PerplexityOptimizer:
 
         # ── Primary model attempt ─────────────────────────────────────────────
         try:
-            response = client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                max_tokens=_MAX_TOKENS_PRIMARY,
-                **shared_sampling,
-            )
+            try:
+                response = client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    max_tokens=_MAX_TOKENS_PRIMARY,
+                    **shared_sampling,
+                )
+            except Exception as param_err:
+                if "frequency_penalty" in str(param_err).lower() or "presence_penalty" in str(param_err).lower():
+                    response = client.chat.completions.create(
+                        model=self.model,
+                        messages=messages,
+                        max_tokens=_MAX_TOKENS_PRIMARY,
+                        temperature=_TEMP,
+                        top_p=_TOP_P,
+                    )
+                else:
+                    raise
             content = response.choices[0].message.content
             if content and content.strip():
                 return content.strip()
@@ -129,12 +141,24 @@ class PerplexityOptimizer:
 
         # ── Fallback model attempt (same key, same sampling params) ──────────
         try:
-            response = client.chat.completions.create(
-                model=self.fallback_model,
-                messages=messages,
-                max_tokens=_MAX_TOKENS_FALLBACK,
-                **shared_sampling,  # frequency/presence_penalty preserved intentionally
-            )
+            try:
+                response = client.chat.completions.create(
+                    model=self.fallback_model,
+                    messages=messages,
+                    max_tokens=_MAX_TOKENS_FALLBACK,
+                    **shared_sampling,  # frequency/presence_penalty preserved intentionally
+                )
+            except Exception as param_err:
+                if "frequency_penalty" in str(param_err).lower() or "presence_penalty" in str(param_err).lower():
+                    response = client.chat.completions.create(
+                        model=self.fallback_model,
+                        messages=messages,
+                        max_tokens=_MAX_TOKENS_FALLBACK,
+                        temperature=_TEMP,
+                        top_p=_TOP_P,
+                    )
+                else:
+                    raise
             content = response.choices[0].message.content
             if content and content.strip():
                 return content.strip()
@@ -169,33 +193,37 @@ class PerplexityOptimizer:
         min_words = max(_MIN_WORDS_FLOOR, int(orig_words * _WORD_FLOOR_RATIO))
         max_words = max(8, int(orig_words * _WORD_CEIL_RATIO))
 
+        is_formal_mode = mode_val in ("academic", "formal")
+        contraction_line = (
+            "Avoid contractions ('do not', 'cannot', 'it is') to keep academic/formal tone."
+            if is_formal_mode
+            else "Use natural contractions (it's, don't, can't, they're, we're, isn't) where they fit."
+        )
+
         system_prompt = (
             f"You are a {persona}.\n"
             "Rewrite the text to read like authentic human writing. Preserve 100% of the factual content.\n\n"
-            "TARGET — hit all four signals AI detectors measure:\n\n"
-            "1. PERPLEXITY (use unexpected-but-natural words):\n"
-            "   Replace obvious verbs with specific ones: 'was hard' → 'ground on', "
-            "'improved' → 'started moving', 'she decided' → 'she made the call'.\n"
-            "   Make 2-3 surprising but completely natural word choices per paragraph.\n\n"
-            "2. BURSTINESS (varied sentence lengths):\n"
-            f"   Mix: some short (5-9 words), most medium (14-22 words).\n"
-            "   After every 2-3 medium sentences, drop a short punchy one:\n"
-            "   'It worked.' / 'Most don't.' / 'That's it.' / 'Worth it.' / 'Not always.'\n"
+            "TARGET — defeat neural and statistical AI detectors:\n\n"
+            "1. PERPLEXITY (avoid obvious LLM completions):\n"
+            "   Replace generic phrasing with specific, grounded verbs and concrete nouns.\n"
+            "   Make 2-3 natural, non-cliché word choices per paragraph.\n\n"
+            "2. ASYMMETRIC BURSTINESS (wide sentence-length variance):\n"
+            "   Mix crisp short complete sentences (5-9 words), medium sentences (13-20 words),\n"
+            "   and longer multi-clause sentences (24-34 words).\n"
             "   Never write 3 sentences in a row of similar length.\n\n"
-            "3. TOKEN PROBABILITY (avoid the most predictable next word):\n"
-            "   Start 1-2 sentences with 'And', 'But', or 'Because' — humans do this naturally.\n"
-            "   Use a fragment once for emphasis: 'Which matters.' / 'And that was it.'\n\n"
-            "4. STYLOMETRY (distinctive, varied voice):\n"
-            "   Mix connectors: 'though', 'even so', 'and yet', 'which is why', 'because of that'.\n"
-            "   Contractions everywhere: it's, don't, can't, they're, we're, you'll, isn't.\n"
-            "   Concrete nouns over abstractions. Personal pronouns (you, we, it) as subjects.\n\n"
+            "3. NO PARTICIPIAL TAILS OR TEMPLATES:\n"
+            "   Eliminate trailing ', ensuring...', ', enabling...', ', fostering...', ', highlighting...',\n"
+            "   and ', leading to...' clauses. Break up formulaic three-item lists.\n\n"
+            "4. STYLOMETRY & VOICE:\n"
+            "   Vary sentence openers across concrete subjects, time/condition clauses, and natural connectors.\n"
+            f"   {contraction_line}\n"
+            "   Every sentence must be grammatically complete (zero fragments).\n\n"
             "HARD RULES:\n"
             f"- Output length: {min_words} to {max_words} words (input is {orig_words} words).\n"
             "- ZERO em dashes (—) or en dashes (–). ZERO semicolons (;).\n"
-            "- No sentence over 26 words. More than 2 commas in a sentence → split it.\n"
-            "- BANNED: delve, leverage, utilize, robust, comprehensive, pivotal, nuanced, "
-            "multifaceted, furthermore, moreover, additionally, notably, importantly, "
-            "seamless, transformative, paradigm, measurably, demonstrably, meaningfully.\n"
+            "- BANNED: delve, leverage, utilize, robust, comprehensive, pivotal, nuanced,\n"
+            "multifaceted, furthermore, moreover, additionally, notably, importantly,\n"
+            "seamless, transformative, paradigm, cornerstone, catalyst, bolster, cultivate, mitigate, empower.\n"
             "- Same paragraph count as input.\n"
             "- Output ONLY the rewritten text. No preamble, no notes."
         )

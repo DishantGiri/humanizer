@@ -78,6 +78,23 @@ BANNED_VOCAB_MAP = {
     "a myriad of": "Signal A (Quantifier inflation)",
     "a plethora of": "Signal A (Quantifier inflation)",
     "nestled in the heart of": "Signal A (Promotional copy)",
+    "in a world where": "Signal A (Stock intro cliché)",
+    "in an era where": "Signal A (Stock intro cliché)",
+    "ever-evolving": "Signal A (Canonical AI adjective)",
+    "cornerstone": "Signal A (Canonical AI noun)",
+    "catalyst": "Signal A (Canonical AI noun)",
+    "linchpin": "Signal A (Canonical AI noun)",
+    "bolster": "Signal A (Canonical AI verb)",
+    "cultivate": "Signal A (Canonical AI verb)",
+    "mitigate": "Signal A (Canonical AI verb)",
+    "empower": "Signal A (Canonical AI verb)",
+    "elevate": "Signal A (Canonical AI verb)",
+    "seamless": "Signal A (Canonical AI adjective)",
+    "transformative": "Signal A (Canonical AI adjective)",
+    "plays a pivotal role": "Signal A (Corporate cliché)",
+    "plays a crucial role": "Signal A (Corporate cliché)",
+    "paves the way": "Signal A (Stock cliché)",
+    "serves as a reminder": "Signal A (Stock cliché)",
     "boasts a rich": "Signal A (Promotional copy)",
 }
 
@@ -205,8 +222,10 @@ class AICheckEngine:
 
         # ── Signal B: Burstiness Deficit (Sentence Uniformity) ──────────────────
         sig_b_evidence = []
+        mean_len = (sum(sent_lens) / len(sent_lens)) if sent_lens else 0.0
         stdev = statistics.stdev(sent_lens) if len(sent_lens) > 1 else 0.0
-        
+        cv = (stdev / mean_len) if mean_len > 0 else 0.0
+
         # Check consecutive sentences within 5 words
         consecutive_uniform = 0
         max_consecutive_uniform = 0
@@ -219,23 +238,34 @@ class AICheckEngine:
 
         # Check range floor (max - min)
         spread = (max(sent_lens) - min(sent_lens)) if sent_lens else 0
-        
+
         # Check mid-band cap (10 to 20 words)
         mid_band_count = sum(1 for l in sent_lens if 10 <= l <= 20)
         mid_band_ratio = (mid_band_count / total_sentences) if total_sentences else 0.0
 
-        # Check micro-sentences (<= 7 words)
+        # Check micro-sentences (<= 7 words) and long sentences (>= 24 words)
         micro_sentences = sum(1 for l in sent_lens if l <= 7)
+        long_sentences = sum(1 for l in sent_lens if l >= 24)
 
         if total_sentences >= 3:
-            if max_consecutive_uniform >= 4 or (spread < 12 and total_words > 60):
-                sig_b_evidence.append(f"Metronomic rhythm: {max_consecutive_uniform + 1} consecutive sentences within 5 words of each other (spread: {spread}w, stdev: {stdev:.1f})")
+            if max_consecutive_uniform >= 4 or (total_words > 80 and cv < 0.25 and spread < 12):
+                sig_b_evidence.append(
+                    f"Metronomic rhythm: {max_consecutive_uniform + 1} consecutive uniform sentences (CV: {cv:.2f}, spread: {spread}w, stdev: {stdev:.1f})"
+                )
                 sig_b_score = 3
-            elif max_consecutive_uniform >= 2 or spread < 18 or (mid_band_ratio > 0.65 and micro_sentences == 0):
-                sig_b_evidence.append(f"Low burstiness variance: {int(mid_band_ratio*100)}% of sentences in 10-20 word band (stdev: {stdev:.1f})")
+            elif (
+                max_consecutive_uniform >= 2
+                or (total_words > 80 and cv < 0.34 and spread < 18)
+                or (mid_band_ratio > 0.70 and micro_sentences == 0 and long_sentences == 0)
+            ):
+                sig_b_evidence.append(
+                    f"Low burstiness variance: {int(mid_band_ratio * 100)}% of sentences in 10-20w band (CV: {cv:.2f}, stdev: {stdev:.1f})"
+                )
                 sig_b_score = 2
-            elif micro_sentences == 0 and total_words > 80:
-                sig_b_evidence.append(f"No micro-sentences (<=7 words) detected in {total_words} words.")
+            elif total_words > 100 and cv < 0.38 and micro_sentences == 0:
+                sig_b_evidence.append(
+                    f"Moderate rhythm uniformity (CV: {cv:.2f}, no micro-sentences <=7 words)."
+                )
                 sig_b_score = 1
             else:
                 sig_b_score = 0
@@ -248,7 +278,7 @@ class AICheckEngine:
             score=sig_b_score,
             weight_label=["No signal", "Weak", "Moderate", "Strong"][sig_b_score],
             evidence=sig_b_evidence,
-            notes=f"Sentence lengths: {sent_lens}. Stdev: {stdev:.1f} words.",
+            notes=f"Sentence lengths: {sent_lens}. Stdev: {stdev:.1f} words, CV: {cv:.2f}.",
         )
         if sig_b_score >= 2:
             what_gave_it_away.append(f"Uniform sentence cadence (sentence lengths: {sent_lens[:6]})")
@@ -281,13 +311,34 @@ class AICheckEngine:
             what_gave_it_away.append(f"Excessive hedging words: {', '.join(sig_c_evidence[:3])}")
             recommended_fixes.append("Perform hedge surgery: remove 'it is important to note', 'often', 'typically' and state claims directly.")
 
-        # ── Signal D: Structural Tells (Tricolons & Scaffolding) ─────────────────
+        # ── Signal D: Structural Tells (Tricolons, Participial Tails & Scaffolding) ──
         sig_d_evidence = []
-        
+
         # Tricolon pattern (A, B, and C with balanced clauses)
         tricolon_matches = re.findall(r'\b[a-zA-Z\'-]+\s+[a-zA-Z\'-]+,\s+[a-zA-Z\'-]+\s+[a-zA-Z\'-]+,\s+and\s+[a-zA-Z\'-]+\s+[a-zA-Z\'-]+\b', clean_text)
         if tricolon_matches:
             sig_d_evidence.append(f"Tricolon parallel structure: '{tricolon_matches[0]}'")
+
+        # Trailing AI participial clauses (, ensuring..., , enabling..., , highlighting...)
+        part_tail_matches = re.findall(
+            r',\s*(?:ensuring|enabling|allowing|fostering|highlighting|leading|making|creating|providing|resulting|driving|enhancing|improving|promoting|supporting|offering)\b',
+            clean_text,
+            re.IGNORECASE,
+        )
+        part_tail_count = len(part_tail_matches)
+        if part_tail_count >= 2:
+            sig_d_evidence.append(f"AI participial tail clauses ({part_tail_count} occurrences)")
+        elif part_tail_count == 1 and sig_d_evidence:
+            sig_d_evidence.append("Trailing AI participial clause")
+
+        # Monotonous sentence openers (50%+ starting with The/This/These/In/By)
+        if total_sentences >= 5:
+            monotone_starters = sum(
+                1 for s in sentences
+                if s.split() and s.split()[0].lower().rstrip(',:;') in ('the', 'this', 'these', 'in', 'by')
+            )
+            if monotone_starters / total_sentences >= 0.55:
+                sig_d_evidence.append(f"Repetitive sentence openers ({monotone_starters}/{total_sentences} start with The/This/In/By)")
 
         # Topic sentence + restatement / conclusion recap
         if re.search(r'\b(?:in conclusion|to sum up|in summary|to summarize)\b', clean_text, re.IGNORECASE):
@@ -301,6 +352,8 @@ class AICheckEngine:
             sig_d_score = 3
         elif len(sig_d_evidence) == 1:
             sig_d_score = 2
+        elif part_tail_count == 1:
+            sig_d_score = 1
         else:
             sig_d_score = 0
 
@@ -310,7 +363,7 @@ class AICheckEngine:
             score=sig_d_score,
             weight_label=["No signal", "Weak", "Moderate", "Strong"][sig_d_score],
             evidence=sig_d_evidence,
-            notes="Evaluates imposed lists of three, formulaic endings, and rigid structural templates.",
+            notes="Evaluates participial tails, imposed lists of three, repetitive openers, and formulaic endings.",
         )
         if sig_d_score >= 2:
             what_gave_it_away.append(f"Imposed structure: {', '.join(sig_d_evidence)}")
@@ -502,6 +555,10 @@ class AICheckEngine:
                 "word_count": total_words,
                 "sentence_count": total_sentences,
                 "sentence_length_stdev": round(stdev, 1),
+                "cv": round(cv, 2),
+                "spread": spread,
+                "participial_tails": part_tail_count,
+                "ai_probability_pct": round((total_score / 27.0) * 100, 1),
                 "em_dash_count": em_dash_count,
                 "semicolon_count": semicolon_count,
             }

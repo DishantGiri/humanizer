@@ -12,10 +12,11 @@ Pass 2: Naturalness polish — targeted cleanup of any remaining AI signals,
 Step 3: Detection-guided feedback loop (forensic AI checker + stat validator).
 """
 
+import re
 import time
 import logging
 import random
-from typing import Optional, Dict, List, Any
+from typing import Optional, Dict, List, Any, Tuple
 
 _rng = random.Random()
 
@@ -32,13 +33,15 @@ from humanizer import (
     normalize_word_complexity,
     inject_pronoun_subjects,
     inject_micro_sentences,
+    break_participial_tails,
     extract_final_output,
     grammar_repair,
     fix_sentence_fragments,
 )
+from analyzer import calculate_grammar_score
 from ai_checker import AICheckEngine
 from validators import validate_human_statistics
-from prompts import build_naturalness_polish_prompt
+from prompts import build_naturalness_polish_prompt, build_targeted_surgical_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +60,78 @@ class StandardHumanizePipeline:
     ):
         self.rewriter = rewriter or TextRewriter()
 
+    @staticmethod
+    def _clean_candidate(text: str, mode_val: str) -> str:
+        """Apply deterministic non-destructive cleanup without flattening burstiness."""
+        out = extract_final_output(text) or text.strip()
+        out = strip_formatting_artifacts(out)
+        out = break_participial_tails(out)
+        out = signal_targeted_cleanup(out, mode=mode_val)
+        out = disrupt_sentence_rhythm(out, short_threshold=8)
+        out = fix_sentence_fragments(out)
+        out = grammar_repair(out)
+        out = clean_erroneous_punctuation(out)
+        return out.strip()
+
+    @staticmethod
+    def _score_candidate(candidate: str, original_text: str) -> Tuple[float, Dict[str, Any]]:
+        """
+        Composite penalty score (lower is better) for Best-of-N candidate selection.
+        Balances AI forensic score, burstiness CV, participial tails, grammar quality,
+        word-count parity, and numeric fact retention.
+        """
+        report = AICheckEngine.analyze(candidate)
+        report_dict = report.to_dict()
+        raw_stats = report.raw_text_stats or {}
+
+        _, grammar_issues = calculate_grammar_score(candidate)
+        cv = float(raw_stats.get("cv", 0.0) or 0.0)
+        part_tails = int(raw_stats.get("participial_tails", 0) or 0)
+
+        penalty = float(report.overall_score) * 3.0
+        penalty += float(grammar_issues) * 2.5
+        penalty += float(part_tails) * 1.5
+
+        if raw_stats.get("sentence_count", 0) >= 4 and cv < 0.36:
+            penalty += (0.36 - cv) * 10.0
+
+        orig_words = max(1, len(original_text.split()))
+        cand_words = len(candidate.split())
+        ratio = cand_words / orig_words
+        if ratio < 0.72:
+            penalty += (0.72 - ratio) * 25.0
+        elif ratio > 1.28:
+            penalty += (ratio - 1.28) * 15.0
+
+        orig_nums = set(re.findall(r'\b\d+(?:\.\d+)?%?\b', original_text))
+        if orig_nums:
+            cand_nums = set(re.findall(r'\b\d+(?:\.\d+)?%?\b', candidate))
+            missing_nums = len(orig_nums - cand_nums)
+            penalty += missing_nums * 4.0
+
+        return penalty, report_dict
+
+    def _call_llm_with_options(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 1.22,
+        frequency_penalty: Optional[float] = 0.45,
+        presence_penalty: Optional[float] = 0.30,
+        prefer_fallback_model: bool = False,
+    ) -> str:
+        try:
+            return self.rewriter._call_llm(
+                system_prompt,
+                user_prompt,
+                temperature=temperature,
+                frequency_penalty=frequency_penalty,
+                presence_penalty=presence_penalty,
+                prefer_fallback_model=prefer_fallback_model,
+            )
+        except TypeError:
+            return self.rewriter._call_llm(system_prompt, user_prompt)
+
     def run_standard_chain(
         self,
         text: str,
@@ -66,14 +141,8 @@ class StandardHumanizePipeline:
         apply_detection_feedback: bool = True,
     ) -> Dict[str, Any]:
         """
-        Executes the 2-pass + feedback Groq-only humanization chain.
-
-        Returns:
-            dict containing:
-                - 'result': final humanized text
-                - 'steps': list of intermediate steps
-                - 'processing_time_ms': total processing duration in ms
-                - 'ai_report': forensic AI check verdict and score
+        Executes the multi-pass humanization chain with Best-of-N candidate selection,
+        forensic detection-guided feedback, and guarded grammar polish.
         """
         if not text or not text.strip():
             return {
@@ -89,18 +158,17 @@ class StandardHumanizePipeline:
         intensity = 0.4 if level == 1 else (0.7 if level == 2 else 1.0)
         original_word_count = len(text.split())
 
-        # ── Pass 1: Full structural rewrite (Groq primary) ─────────────────────
-        logger.info("Pipeline Pass 1: Full structural humanization rewrite (Groq)")
+        # ── Pass 1: Full structural rewrite ────────────────────────────────────
+        logger.info("Pipeline Pass 1: Structural humanization rewrite")
         try:
-            pass1_out = self.rewriter.rewrite(text, mode, level)
+            pass1_raw = self.rewriter.rewrite(text, mode, level)
         except Exception as e1:
             logger.warning("Pass 1 LLM rewrite failed: %s. Falling back to rule-based humanizer.", e1)
-            pass1_out = humanize(text, intensity=intensity, original_text=text, mode=mode_val)
+            pass1_raw = humanize(text, intensity=intensity, original_text=text, mode=mode_val)
 
-        # Post-process Pass 1 to strip any LLM artifacts
-        pass1_out = strip_formatting_artifacts(pass1_out)
-        pass1_out = signal_targeted_cleanup(pass1_out, mode=mode_val)
-        pass1_out = clean_erroneous_punctuation(pass1_out)
+        pass1_out = self._clean_candidate(pass1_raw, mode_val)
+        best_text = pass1_out
+        best_score, best_report = self._score_candidate(best_text, text)
 
         steps.append({
             "step": 1,
@@ -110,28 +178,40 @@ class StandardHumanizePipeline:
             "length": len(pass1_out),
         })
 
-        # ── Pass 2: Naturalness polish (Groq second pass) ──────────────────────
-        logger.info("Pipeline Pass 2: Groq naturalness polish pass")
+        # ── Pass 2: Cross-model / high-perplexity naturalness polish ───────────
+        logger.info("Pipeline Pass 2: Naturalness polish pass")
         step2_out = pass1_out
         try:
             polish_system, polish_user = build_naturalness_polish_prompt(
-                pass1_out, original_word_count
+                best_text, original_word_count, ai_report=best_report, mode=mode_val
             )
-            polish_result = self.rewriter._call_llm(polish_system, polish_user)
-            if polish_result and len(polish_result.split()) >= int(original_word_count * 0.75):
-                step2_out = extract_final_output(polish_result)
-                if not step2_out:
-                    step2_out = polish_result.strip()
+            polish_result = self._call_llm_with_options(
+                polish_system,
+                polish_user,
+                temperature=1.22,
+                frequency_penalty=0.45,
+                presence_penalty=0.30,
+                prefer_fallback_model=True,
+            )
+            if polish_result and len(polish_result.split()) >= max(4, int(original_word_count * 0.72)):
+                cand2 = self._clean_candidate(polish_result, mode_val)
+                if cand2:
+                    step2_out = cand2
+                    cand2_score, cand2_report = self._score_candidate(cand2, text)
+                    if cand2_score <= best_score:
+                        best_text = cand2
+                        best_score = cand2_score
+                        best_report = cand2_report
+                        logger.info("Pass 2 accepted (score %.2f, AI=%d/27).", cand2_score, cand2_report["overall_score"])
+                    else:
+                        logger.info(
+                            "Pass 2 discarded by Best-of-N selector (%.2f > %.2f); keeping Pass 1.",
+                            cand2_score, best_score,
+                        )
             else:
                 logger.warning("Pass 2 polish output too short or empty; using Pass 1 output.")
         except Exception as e2:
             logger.warning("Pass 2 naturalness polish failed: %s. Using Pass 1 output.", e2)
-
-        # Post-process Pass 2
-        step2_out = strip_formatting_artifacts(step2_out)
-        step2_out = signal_targeted_cleanup(step2_out, mode=mode_val)
-        step2_out = disrupt_sentence_rhythm(step2_out, short_threshold=8)
-        step2_out = clean_erroneous_punctuation(step2_out)
 
         steps.append({
             "step": 2,
@@ -142,21 +222,19 @@ class StandardHumanizePipeline:
         })
 
         # ── Step 3: Detection-Guided Iterative Feedback Loop ──────────────────
-        final_result = step2_out
-        ai_report = None
+        final_result = best_text
+        ai_report = best_report
 
         if apply_detection_feedback:
             logger.info("Pipeline Step 3: Detection-Guided Feedback Verification")
 
-            max_feedback_passes = 3
+            max_feedback_passes = 2
             for pass_num in range(max_feedback_passes):
                 report = AICheckEngine.analyze(final_result)
                 ai_report = report.to_dict()
-
                 is_stat_valid, stat_reason, _ = validate_human_statistics(final_result)
 
-                # Target: score <= 5 (solidly Human verdict)
-                if report.overall_score <= 5 and is_stat_valid:
+                if report.overall_score <= 3 and is_stat_valid:
                     logger.info(
                         "Detection feedback PASS %d: Score %d/27 (Human). Done.",
                         pass_num + 1, report.overall_score,
@@ -168,84 +246,87 @@ class StandardHumanizePipeline:
                     pass_num + 1, report.overall_score, is_stat_valid, stat_reason,
                 )
 
-                # Pass A: Signal-targeted regex surgery (cheap, always runs first)
-                final_result = signal_targeted_cleanup(final_result, mode=mode_val)
-                final_result = normalize_word_complexity(final_result)
-                final_result = enforce_short_sentences_aggressive(final_result, max_words=20)
-                final_result = disrupt_sentence_rhythm(final_result, short_threshold=8)
-                final_result = inject_pronoun_subjects(final_result, _rng)
-                final_result = fix_sentence_fragments(final_result)
-                final_result = grammar_repair(final_result)
-                final_result = clean_erroneous_punctuation(final_result)
+                # Pass A: Targeted rule-based surgery (keeps only if it improves/matches best_score)
+                cand_regex = signal_targeted_cleanup(final_result, mode=mode_val)
+                cand_regex = break_participial_tails(cand_regex)
+                cand_regex = normalize_word_complexity(cand_regex)
+                cand_regex = enforce_short_sentences_aggressive(cand_regex, max_words=28)
+                cand_regex = disrupt_sentence_rhythm(cand_regex, short_threshold=8)
+                cand_regex = inject_pronoun_subjects(cand_regex, _rng)
+                cand_regex = fix_sentence_fragments(cand_regex)
+                cand_regex = grammar_repair(cand_regex)
+                cand_regex = clean_erroneous_punctuation(cand_regex)
 
-                # Re-check after regex surgery
-                report_after_regex = AICheckEngine.analyze(final_result)
-                if report_after_regex.overall_score <= 5:
-                    ai_report = report_after_regex.to_dict()
-                    logger.info("Signal cleanup brought score to %d/27. Done.", report_after_regex.overall_score)
+                regex_score, regex_report = self._score_candidate(cand_regex, text)
+                if regex_score <= best_score:
+                    final_result = cand_regex
+                    best_score = regex_score
+                    ai_report = regex_report
+
+                is_stat_valid_after, _, _ = validate_human_statistics(final_result)
+                if ai_report["overall_score"] <= 3 and is_stat_valid_after:
+                    logger.info("Signal cleanup brought score to %d/27. Done.", ai_report["overall_score"])
                     break
 
-                # Pass B: LLM naturalness repass (only on first pass, expensive)
-                if pass_num == 0 and report_after_regex.overall_score >= 8:
+                # Pass B: Forensic surgical LLM repass (first pass only)
+                if pass_num == 0 and (ai_report["overall_score"] >= 4 or not is_stat_valid_after):
                     try:
-                        word_count = len(final_result.split())
-                        burst_system = (
-                            "You are a senior copyeditor fixing AI-detectable writing patterns.\n\n"
-                            "The draft below scores as AI-generated. Fix these specific issues:\n\n"
-                            "1. SENTENCE LENGTH: Break any sentence over 24 words into two shorter sentences.\n"
-                            "   Target average: 18-21 words per sentence (human average).\n\n"
-                            "2. SENTENCE STARTERS: If two or more consecutive sentences start with the same word,\n"
-                            "   rephrase one to start differently. Vary pronouns, nouns, and verb phrases.\n\n"
-                            "3. BANNED WORDS — replace every remaining one:\n"
-                            "   furthermore, moreover, additionally, notably, importantly, consequently,\n"
-                            "   ultimately, fundamentally, crucially, seamless, robust, nuanced, pivotal,\n"
-                            "   paradigm, multifaceted, transformative, vibrant, intricate.\n\n"
-                            "4. WORD COMPLEXITY: Swap any 3+ syllable word for a simpler equivalent where meaning is preserved.\n"
-                            "   'demonstrate' -> 'show'. 'eliminate' -> 'remove'. 'utilize' -> 'use'.\n\n"
-                            "5. CONTRACTIONS: Add natural contractions where they fit the register.\n"
-                            "   it's, don't, can't, they're, we're, you'll, isn't, hasn't.\n\n"
-                            "HARD RULES:\n"
-                            "- ZERO em dashes (—), ZERO semicolons (;).\n"
-                            "- Do NOT change any facts, numbers, dates, or technical terms.\n"
-                            "- Do NOT add information not in the draft.\n"
-                            "- Output ONLY the revised text. No preamble, no notes."
+                        surg_system, surg_user = build_targeted_surgical_prompt(
+                            final_result, text, ai_report, mode=mode_val
                         )
-                        burst_user = f"Draft to fix (target ~{word_count} words):\n{final_result}"
-                        burst_res = self.rewriter._call_llm(burst_system, burst_user)
-                        if burst_res and len(burst_res.split()) >= int(word_count * 0.75):
-                            burst_res = extract_final_output(burst_res) or burst_res.strip()
-                            burst_res = humanize(burst_res, intensity=intensity, original_text=text, mode=mode_val)
-                            burst_res = signal_targeted_cleanup(burst_res, mode=mode_val)
-                            burst_res = clean_erroneous_punctuation(burst_res)
-                            final_result = burst_res
-                            logger.info("Detection-guided naturalness repass completed.")
+                        surg_raw = self._call_llm_with_options(
+                            surg_system,
+                            surg_user,
+                            temperature=1.25,
+                            frequency_penalty=0.50,
+                            presence_penalty=0.35,
+                            prefer_fallback_model=True,
+                        )
+                        if surg_raw and len(surg_raw.split()) >= max(4, int(original_word_count * 0.72)):
+                            cand_surg = self._clean_candidate(surg_raw, mode_val)
+                            surg_score, surg_report = self._score_candidate(cand_surg, text)
+                            if surg_score < best_score or (
+                                surg_score <= best_score and surg_report["overall_score"] < ai_report["overall_score"]
+                            ):
+                                final_result = cand_surg
+                                best_score = surg_score
+                                ai_report = surg_report
+                                logger.info(
+                                    "Forensic surgical repass accepted (score %.2f, AI=%d/27).",
+                                    surg_score, surg_report["overall_score"],
+                                )
                     except Exception as burst_err:
                         logger.warning("Detection feedback repass failed: %s", burst_err)
 
-                # Update ai_report with latest score
-                report_final = AICheckEngine.analyze(final_result)
-                ai_report = report_final.to_dict()
+        # ── Step 4: Guarded Grammar Polish ────────────────────────────────────
+        # Skip LLM grammar polish completely when deterministic grammar check is clean,
+        # and reject any polish output that re-introduces AI tells.
+        _, pre_polish_issues = calculate_grammar_score(final_result)
+        pre_polish_ai_score = AICheckEngine.analyze(final_result).overall_score
 
-        # ── Step 4: Final Grammar Polish ──────────────────────────────────────
-        # After all regex-based post-processing, run a lightweight LLM grammar
-        # correction pass to fix any broken sentences, fragments, or artifacts
-        # created by the signal-targeted cleanup pipeline.
-        if len(final_result.split()) >= 15:
-            logger.info("Pipeline Step 4: Final LLM grammar polish")
+        if pre_polish_issues > 0 and len(final_result.split()) >= 15:
+            logger.info("Pipeline Step 4: Guarded LLM grammar polish (%d issues)", pre_polish_issues)
             try:
-                polished = self.rewriter.grammar_polish(final_result)
-                if polished and len(polished.split()) >= int(len(final_result.split()) * 0.85):
-                    # Verify polish didn't reintroduce AI signals
-                    polished = strip_formatting_artifacts(polished)
+                polished_raw = self.rewriter.grammar_polish(final_result)
+                if polished_raw and len(polished_raw.split()) >= int(len(final_result.split()) * 0.85):
+                    polished = strip_formatting_artifacts(polished_raw)
+                    polished = break_participial_tails(polished)
                     polished = clean_erroneous_punctuation(polished)
-                    final_result = polished
-                    logger.info("Grammar polish applied successfully.")
-                else:
-                    logger.warning("Grammar polish output too short; keeping pre-polish result.")
+                    _, post_polish_issues = calculate_grammar_score(polished)
+                    post_polish_ai_score = AICheckEngine.analyze(polished).overall_score
+                    if post_polish_issues <= pre_polish_issues and post_polish_ai_score <= pre_polish_ai_score + 1:
+                        final_result = polished
+                        logger.info("Guarded grammar polish accepted.")
+                    else:
+                        logger.info(
+                            "Guarded grammar polish rejected (issues %d->%d, AI %d->%d).",
+                            pre_polish_issues, post_polish_issues, pre_polish_ai_score, post_polish_ai_score,
+                        )
             except Exception as gp_err:
                 logger.warning("Grammar polish failed: %s. Keeping pre-polish result.", gp_err)
 
         final_result = grammar_repair(final_result)
+        ai_report = AICheckEngine.analyze(final_result).to_dict()
         elapsed_ms = int((time.time() - start_time) * 1000)
 
         return {

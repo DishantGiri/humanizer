@@ -188,6 +188,32 @@ FORMULAIC_PATTERN_REGEXES = [
 ]
 
 
+def _count_syllables_fallback(word: str) -> int:
+    """Pure-Python heuristic syllable counter when NLTK cmudict is unavailable."""
+    w = re.sub(r'[^a-z]', '', word.lower())
+    if not w:
+        return 0
+    if len(w) <= 3:
+        return 1
+    w = re.sub(r'(?:[^laeiouy]es|ed|[^laeiouy]e)$', '', w)
+    w = re.sub(r'^y', '', w)
+    groups = re.findall(r'[aeiouy]{1,2}', w)
+    return max(1, len(groups))
+
+
+def _flesch_reading_ease_safe(text: str, words: list[str], sentence_count: int) -> float:
+    """Compute Flesch Reading Ease via textstat with an offline fallback."""
+    try:
+        return float(textstat.flesch_reading_ease(text))
+    except Exception:
+        if not words:
+            return 0.0
+        total_syllables = sum(_count_syllables_fallback(w) for w in words)
+        asl = len(words) / max(1, sentence_count)
+        asw = total_syllables / max(1, len(words))
+        return 206.835 - 1.015 * asl - 84.6 * asw
+
+
 def analyze(text: str) -> TextStats:
     """
     Run full analysis on the provided text and return a TextStats object.
@@ -211,8 +237,8 @@ def analyze(text: str) -> TextStats:
     short_sentences = sum(1 for l in sentence_lens if l <= 7)
     burstiness_score = round(short_sentences / sentence_count, 2)
 
-    # Readability via textstat
-    readability = textstat.flesch_reading_ease(text)
+    # Readability via textstat with offline fallback
+    readability = _flesch_reading_ease_safe(text, words, sentence_count)
     readability = max(0.0, min(100.0, readability))
 
     # Grammar score calculation

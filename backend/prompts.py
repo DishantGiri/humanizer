@@ -9,7 +9,9 @@ Targets all four signals used by AI detectors:
 """
 
 from config import RewriteMode, RewriteLevel
+from typing import Optional
 import re
+import statistics
 
 # ── Base system prompt ──────────────────────────────────────────────────────
 
@@ -27,9 +29,11 @@ THE 7 HARD RULES (NEVER BREAK):
 4. MASTER BANNED VOCABULARY: Replace every AI cliché and tell word:
    - delve, leverage, utilize, robust, comprehensive, streamline, foster, facilitate
    - pivotal, nuanced, multifaceted, intricate, vibrant, renowned, groundbreaking
+   - ever-evolving, cornerstone, catalyst, linchpin, bolster, cultivate, mitigate, empower, elevate, embrace
    - furthermore, moreover, additionally, notably, importantly, consequently
    - "in today's fast-paced world", "it is important to note", "it is worth noting"
-   - "in conclusion", "to sum up", "it is clear that", "needless to say"
+   - "in an era where", "in a world where", "paves the way", "plays a pivotal role"
+   - "in conclusion", "to sum up", "it is clear that", "needless to say", "not only ... but also"
    - Crucially, Fundamentally, Ultimately (as sentence starters)
    - tapestry, testament, landscape (abstract), realm, beacon, myriad, plethora
    - "serves as", "stands as", "boasts" — use "is" or "has"
@@ -37,8 +41,8 @@ THE 7 HARD RULES (NEVER BREAK):
    - measurably, demonstrably, meaningfully (AI-overrepresented adverbs)
    (Note: 'innovation' and 'innovative' are permitted domain terms when describing genuine technological advancements).
 5. NO NEGATION FRAMING: Never use "It's not about X, it's about Y" or "not just X, but Y". State points directly and positively.
-6. COMPLETE SENTENCES: Every sentence must have a clear subject and verb. NEVER create sentence fragments.
-7. PARAGRAPH PARITY: Maintain the exact same number of paragraphs as the input.
+6. NO TRAILING PARTICIPIAL TAILS: Never tack ", ensuring...", ", enabling...", ", fostering...", ", highlighting...", ", leading to...", ", allowing...", ", making...", ", creating...", or ", providing..." onto the end of sentences. Start a fresh finite sentence or integrate the point naturally.
+7. COMPLETE SENTENCES & PARAGRAPH PARITY: Every sentence must have a clear subject and verb. NEVER create sentence fragments. Maintain the exact same number of paragraphs as the input.
 
 ═══════════════════════════════════════════
 STRICT PRESERVATION OF TECHNICAL TERMINOLOGY:
@@ -51,15 +55,15 @@ Strictly preserve technical terms, units, and domain qualifiers:
 ═══════════════════════════════════════════
 THE 9 HUMANIZATION LEVERS:
 ═══════════════════════════════════════════
-1. PERPLEXITY: Choose specific, natural words instead of predictable AI defaults ("the work was a slog" instead of "the work was challenging").
-2. BURSTINESS: Vary sentence length dynamically. Follow a medium or long compound sentence with a crisp, complete short sentence (5-8 words).
-3. TOKEN PROBABILITY: Use natural conversational phrasing that avoids top-probability AI tokens.
-4. STYLOMETRY: Develop a consistent, human authorial voice with concrete nouns and active verbs.
-5. SYNTACTIC RESTRUCTURING: Vary clause structures naturally (introductory prepositional phrases, conditional clauses, coordinate sentences).
-6. NATURAL HEDGING: Use natural human nuance ("it seems", "tends to", "suggests") rather than artificial AI certainty.
-7. FUNCTION WORD DENSITY: Use natural prepositions, articles, and pronouns that humans naturally include.
-8. ELIMINATING TRICOLONS: Avoid predictable rule-of-three lists ("X, Y, and Z").
-9. COLLOQUIAL CADENCE & CONTRACTIONS: Use natural contractions (it's, don't, can't, they're, we're) wherever appropriate for the tone.
+1. PERPLEXITY: Choose specific, concrete words instead of predictable LLM defaults ("the work dragged on" instead of "the work was challenging").
+2. ASYMMETRIC BURSTINESS: Real humans alternate widely — pair crisp short complete sentences (5-9 words) with medium statements (13-19 words) AND longer multi-clause sentences (24-32 words). Never write 3+ sentences of similar length in a row.
+3. TOKEN PROBABILITY: Vary clause architecture and word order so the next token is never the most predictable completion.
+4. STYLOMETRY: Develop a grounded human voice with concrete nouns, active verbs, and varied sentence starters (never repeat "The... This... These..." openings).
+5. SYNTACTIC RESTRUCTURING: Invert or reorder clauses naturally (time/condition openers, prepositional phrases, compound clauses).
+6. NATURAL MODALITY: Qualify claims cleanly ("usually", "in practice", "for the most part", "often enough") without robotic AI hedging.
+7. FUNCTION WORD DENSITY: Use natural prepositions, articles, and pronouns that humans include without over-trimming.
+8. ELIMINATING TRICOLONS: Break up neat rule-of-three lists ("X, Y, and Z") into uneven, natural phrasing.
+9. COLLOQUIAL CADENCE & CONTRACTIONS: Use natural contractions (it's, don't, can't, they're, we're) wherever appropriate for the tone (avoid contractions in academic/formal modes).
 
 OUTPUT: Return ONLY the final rewritten text. No preamble, no quotes, no explanations.
 """
@@ -149,25 +153,24 @@ _LEVEL_INSTRUCTIONS: dict[int, str] = {
     ),
     2: (
         "MODERATE rewrite:\n"
-        "- Restructure sentences to break AI patterns.\n"
-        "- Inject perplexity: use specific, slightly unexpected verbs and nouns.\n"
-        "- Add burstiness: after 2-3 medium sentences, drop a short one (under 9 words).\n"
-        "- Vary sentence starters: use I, you, we, it, they, and, but, so.\n"
-        "- Target average ~21 words per sentence. Nothing over 27.\n"
-        "- Use contractions freely. Use small function words often.\n"
-        "- Swap long fancy words for short plain ones.\n"
-        "- No transition fillers. Ideas connect naturally."
+        "- Restructure sentence syntax to break AI token predictability.\n"
+        "- Inject perplexity: replace generic phrasing with specific verbs and concrete nouns.\n"
+        "- Asymmetric burstiness: mix crisp short sentences (5-9 words), medium sentences (13-19 words), and longer complex sentences (24-32 words). Avoid writing 3+ medium sentences of equal length in a row.\n"
+        "- Vary sentence starters across concrete subjects, time/condition clauses, and natural connectors (But, Yet, Still, So).\n"
+        "- Eliminate trailing participial clauses (', ensuring...', ', enabling...', ', highlighting...').\n"
+        "- Use contractions naturally unless the voice is academic/formal.\n"
+        "- No transition fillers ('Furthermore', 'Moreover', 'Additionally'). Ideas connect directly."
     ),
     3: (
         "HEAVY rewrite — rebuild with authentic human flow:\n"
-        "- DESTROY PREDICTABLE STRUCTURE & BURSTINESS: Dramatically oscillate between short punchy sentences (5-8 words) and complex compound ones (18-25 words)!\n"
+        "- DESTROY PREDICTABLE STRUCTURE & BURSTINESS: Oscillate boldly between crisp short sentences (5-9 words), medium statements (13-19 words), and rich multi-clause sentences (24-34 words) so sentence lengths have high variance.\n"
         "- NEVER create sentence fragments: every sentence MUST have a clear subject and finite verb.\n"
         "- Strictly KEEP every fact, number, name, technical term ('exabytes', 'autonomous driving'), rate qualifier ('exponentially'), and concept ('innovation', 'human civilization').\n"
-        "- Mix distinct sentence structures: prepositional openers, cause-condition phrasing, and direct declarative statements.\n"
-        "- ELIMINATE TRICOLONS & SUMMARY CLICHÉS: Break up formulaic rule-of-three lists and never end a paragraph with a summarizing mini-wrapup.\n"
-        "- SYNTACTIC RESTRUCTURING: Fundamentally rewrite the sentence architecture rather than mechanically swapping synonyms.\n"
-        "- NATURAL HEDGING: Use measured hedges ('suggests', 'tends to', 'it seems') to avoid artificial AI overconfidence.\n"
-        "- Contractions everywhere. Small words everywhere.\n"
+        "- Mix distinct sentence structures: prepositional openers, cause-condition phrasing, inverted clauses, and direct declarative statements.\n"
+        "- ELIMINATE TRICOLONS, PARTICIPIAL TAILS & SUMMARY CLICHÉS: Break up formulaic rule-of-three lists, kill every trailing ', ensuring/enabling/fostering/highlighting...' clause, and never end a paragraph with a summarizing mini-wrapup.\n"
+        "- SYNTACTIC RESTRUCTURING: Fundamentally rewrite the sentence architecture from scratch rather than swapping synonyms.\n"
+        "- NATURAL MODALITY: Qualify claims cleanly ('in practice', 'for the most part', 'usually') instead of artificial AI overconfidence or 'it is worth noting'.\n"
+        "- Contractions where natural for the tone; plain, grounded words throughout.\n"
         "- 100% fact and technical terminology preservation."
     ),
 }
@@ -178,7 +181,7 @@ _LEVEL_INSTRUCTIONS: dict[int, str] = {
 _STYLE_REFERENCES: dict[str, dict[str, str]] = {
     "standard": {
         "original": "Calculus serves as a pivotal branch of mathematics that focuses on change and accumulation. Furthermore, it is divided into two primary areas: differentiation and integration.",
-        "rewritten": "Calculus covers two main ideas: how things change, and how they add up. One branch is differentiation. The other is integration. Scientists and engineers use both every day — from orbital mechanics to option pricing."
+        "rewritten": "Calculus covers two main ideas: how things change, and how they add up. Differentiation handles one side, while integration handles the other. Scientists and engineers lean on both every day, from orbital mechanics to pricing options."
     },
     "fluency": {
         "original": "It is critical that we leverage our core competencies to facilitate a seamless transition during the upcoming corporate restructuring. Please ensure all key stakeholders are fully aligned with project milestones.",
@@ -218,7 +221,7 @@ _STYLE_REFERENCES: dict[str, dict[str, str]] = {
     },
     "native": {
         "original": "In today's fast-paced world, individuals must delve into diverse disciplines to garner a comprehensive understanding of modern technology.",
-        "rewritten": "Keeping up with tech means learning a bit of everything. Software, data, basic networking. You don't need to master all of it. Just enough to not get lost."
+        "rewritten": "Keeping up with modern tech means picking up a bit of everything, including software, data, and basic networking. You don't have to master all of it. You just need enough to stay oriented when things shift."
     },
     "formal": {
         "original": "I am writing to formally request an extension for the submission of the research proposal, which is currently scheduled for the fifteenth of October.",
@@ -368,57 +371,109 @@ def build_grammar_prompt(text: str) -> tuple[str, str]:
     return system_prompt, text
 
 
-def build_naturalness_polish_prompt(draft: str, original_word_count: int) -> tuple[str, str]:
+def build_naturalness_polish_prompt(
+    draft: str,
+    original_word_count: int,
+    ai_report: Optional[dict] = None,
+    mode: str = "standard",
+) -> tuple[str, str]:
     """Build a targeted naturalness polish prompt for the feedback loop.
-    Targets all four AI-detector signals: perplexity, burstiness, token probability, stylometry."""
+    Targets perplexity, asymmetric burstiness, participial tails, and stylometry."""
     sentences = [s.strip() for s in re.split(r'[.!?]+', draft) if s.strip()]
     sent_count = max(len(sentences), 1)
-    target_short = max(1, round(sent_count * 0.20))
+    sent_lens = [len(s.split()) for s in sentences]
+    mean_len = sum(sent_lens) / max(len(sent_lens), 1)
+    stdev_len = statistics.stdev(sent_lens) if len(sent_lens) > 1 else 0.0
+    cv = stdev_len / max(mean_len, 1.0)
 
-    words = draft.split()
-    long_words = [w for w in words if len(w.strip('.,!?;:')) >= 8]
-    long_word_pct = round(len(long_words) / max(len(words), 1) * 100)
-
-    # Check for same starter repetitions
     starters = [s.split()[0].lower() if s.split() else '' for s in sentences]
-    repeated_starters = sum(1 for i in range(len(starters)-1) if starters[i] == starters[i+1])
+    repeated_starters = sum(1 for i in range(len(starters) - 1) if starters[i] == starters[i + 1])
+
+    is_formal_mode = str(mode).lower() in ("academic", "formal")
+    contraction_rule = (
+        "Avoid contractions (use 'do not', 'cannot', 'it is') to keep scholarly/formal register."
+        if is_formal_mode
+        else "Use natural contractions (it's, don't, can't, we're, they're, isn't) where they flow naturally."
+    )
+
+    extra_findings = ""
+    if ai_report:
+        issues = ai_report.get("what_gave_it_away") or []
+        fixes = ai_report.get("recommended_fixes") or []
+        if issues or fixes:
+            extra_findings = (
+                "\nDETECTED AI FINGERPRINTS TO ELIMINATE:\n"
+                + "".join(f"- {iss}\n" for iss in issues[:4])
+                + "".join(f"- Fix: {fx}\n" for fx in fixes[:4])
+            )
 
     system_prompt = (
-        "You are a human writing coach. The draft below scored as AI-generated.\n"
-        "AI detectors measure four things. Fix all four:\n\n"
-
-        "━━━ ISSUE 1: LOW PERPLEXITY (wording is too smooth and predictable) ━━━\n"
-        "Pick 3-4 places in the draft and replace the obvious word with a specific, slightly unexpected one.\n"
-        "Examples:\n"
-        "  'was difficult' → 'ground on' or 'took more out of him than expected'\n"
-        "  'felt good' → 'felt lighter' or 'something clicked'\n"
-        "  'things improved' → 'things started moving' or 'the fog lifted'\n"
-        "  'it was clear' → 'you could tell' or 'it landed'\n"
-        "  'she decided' → 'she made the call' or 'she went for it'\n"
-        "The surprise should feel right — not random.\n\n"
-
-        f"━━━ ISSUE 2: LOW BURSTINESS (sentences all same length) ━━━\n"
-        f"This draft has {sent_count} sentences. Add {target_short} more very short ones (4-8 words).\n"
-        "After any sentence over 20 words, drop a short follow-up:\n"
-        "'It worked.' / 'Most don't.' / 'That's the point.' / 'Not always.' / 'Worth it.'\n"
-        "'She didn't.' / 'And that was that.' / 'Simple enough.' / 'Or so he thought.'\n\n"
-
-        f"━━━ ISSUE 3: HIGH TOKEN PROBABILITY (too predictable at word level) ━━━\n"
-        "Start 1-2 sentences with 'And', 'But', or 'Because' — humans do this constantly.\n"
-        "Add one fragment for emphasis: 'Which matters.' / 'And that's it.' / 'Because it does.'\n"
-        "Flip word order once for effect: 'That part took time.' / 'Cold it was.'\n\n"
-
-        f"━━━ ISSUE 4: STYLOMETRY (repetitive connectors, generic voice) ━━━\n"
-        f"There are {repeated_starters} consecutive sentences starting the same way. Fix them.\n"
-        "Mix up connectors: use 'though', 'even so', 'and yet', 'which is why', 'because of that'.\n"
-        "Not just 'and', 'but', 'so' every time.\n"
-        "Add contractions everywhere they fit: it's, don't, can't, we're, you'll, isn't.\n\n"
-
+        "You are a senior human editor revising an AI-sounding draft so it reads as authentic human prose.\n\n"
+        "FIX THESE SPECIFIC SIGNALS:\n"
+        "1. ASYMMETRIC BURSTINESS:\n"
+        f"   Current draft has {sent_count} sentences (lengths: {sent_lens[:10]}, CV={cv:.2f}).\n"
+        "   Target CV >= 0.44: combine crisp short complete sentences (5-9 words), medium sentences (13-19 words),\n"
+        "   and rich multi-clause sentences (24-34 words). Never output 3+ sentences of similar length in a row.\n"
+        "   Every sentence MUST be grammatically complete (no fragments, no canned punchlines).\n\n"
+        "2. KILL TRAILING PARTICIPIAL CLAUSES:\n"
+        "   Remove any ', ensuring...', ', enabling...', ', fostering...', ', highlighting...', ', leading to...',\n"
+        "   ', allowing...', ', making...', ', creating...', or ', providing...' endings. Express them as separate\n"
+        "   finite sentences or natural relative/causal clauses.\n\n"
+        "3. BREAK TOKEN PREDICTABILITY & SYMMETRY:\n"
+        "   Reword predictable LLM pairings and vary clause openings (prepositional phrases, conditional clauses,\n"
+        "   direct concrete subjects). Break up neat rule-of-three lists ('X, Y, and Z').\n\n"
+        f"4. STYLOMETRY & VOICE ({mode} register):\n"
+        f"   Found {repeated_starters} consecutive identical sentence starters — vary them.\n"
+        f"   {contraction_rule}\n"
+        "   Strip all AI tell words (delve, leverage, utilize, robust, comprehensive, pivotal, nuanced,\n"
+        "   multifaceted, furthermore, moreover, additionally, notably, importantly, consequently, seamless,\n"
+        "   transformative, paradigm, cornerstone, catalyst, bolster, cultivate, mitigate, empower).\n"
+        f"{extra_findings}\n"
         "HARD RULES:\n"
-        "- ZERO em dashes (—), ZERO semicolons (;).\n"
-        "- Do NOT change any facts, numbers, dates, or technical terms.\n"
-        "- Do NOT add new information not in the draft.\n"
+        "- ZERO em dashes (—) or en dashes (–), ZERO semicolons (;), straight quotes only.\n"
+        "- Do NOT change any facts, numbers, dates, proper nouns, or technical terms.\n"
+        "- Keep the exact same number of paragraphs.\n"
         "- Output ONLY the revised text. No preamble, no explanation, no notes."
     )
-    user_prompt = f"Draft to fix (target ~{original_word_count} words):\n{draft}"
+    user_prompt = f"Draft to revise (target ~{original_word_count} words):\n{draft}"
+    return system_prompt, user_prompt
+
+
+def build_targeted_surgical_prompt(
+    draft: str,
+    original_text: str,
+    ai_report: dict,
+    mode: str = "standard",
+) -> tuple[str, str]:
+    """Build a forensic surgical revision prompt targeting the exact signals flagged on a draft."""
+    word_count = len(original_text.split())
+    score = ai_report.get("overall_score", 0)
+    sent_lens = ai_report.get("sentence_lengths", [])
+    issues = ai_report.get("what_gave_it_away") or []
+    fixes = ai_report.get("recommended_fixes") or []
+
+    is_formal_mode = str(mode).lower() in ("academic", "formal")
+    contraction_line = (
+        "Keep full forms (no contractions) for academic/formal tone."
+        if is_formal_mode
+        else "Use natural contractions (it's, don't, they're, we're) wherever natural."
+    )
+
+    findings_block = "\n".join(f"- {x}" for x in issues) if issues else "- Uniform phrasing or residual AI structure"
+    fixes_block = "\n".join(f"- {x}" for x in fixes) if fixes else "- Vary sentence lengths (mix 6w, 16w, 28w) and use concrete verbs"
+
+    system_prompt = (
+        f"You are a forensic editor eliminating the remaining AI detection signals (current score {score}/27).\n\n"
+        f"FLAGGED ISSUES:\n{findings_block}\n\n"
+        f"REQUIRED REPAIRS:\n{fixes_block}\n"
+        f"- Current sentence lengths: {sent_lens}. Break uniformity by pairing a 5-9 word sentence with a 24-32 word sentence.\n"
+        "- Remove any trailing ', ensuring/enabling/fostering/highlighting/leading/making...' clauses.\n"
+        f"- {contraction_line}\n\n"
+        "HARD CONSTRAINTS:\n"
+        "- ZERO em dashes (—), ZERO semicolons (;), straight quotes only.\n"
+        "- Every sentence must be grammatically complete (no fragments).\n"
+        "- 100% factual fidelity to the original meaning, numbers, dates, and technical terms.\n"
+        "- Output ONLY the revised text."
+    )
+    user_prompt = f"Target ~{word_count} words. Revise this draft:\n{draft}"
     return system_prompt, user_prompt

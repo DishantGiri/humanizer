@@ -195,8 +195,8 @@ AI_REPLACEMENTS: dict[str, list[str]] = {
     "optimize": ["improve", "fine-tune", "make better"],
     "optimizes": ["improves", "fine-tunes"],
     "optimized": ["improved", "fine-tuned"],
-    "ecosystem": ["environment", "landscape", "space"],
-    "ecosystems": ["environments", "landscapes", "spaces"],
+    "ecosystem": ["environment", "network", "space"],
+    "ecosystems": ["environments", "networks", "spaces"],
     "delve into": ["explore", "examine", "look into"],
     "delves into": ["explores", "examines", "looks into"],
     "delving into": ["exploring", "examining", "looking into"],
@@ -225,10 +225,10 @@ AI_REPLACEMENTS: dict[str, list[str]] = {
     "in today's fast-paced world": ["today", "currently"],
     "in today's world": ["today", "nowadays"],
     "in today's digital era": ["today", "in modern times"],
-    "it is important to note that": ["notably,", "also,"],
-    "it is worth noting that": ["notably,", "in addition,"],
-    "it is worth mentioning that": ["notably,", "also,"],
-    "it is critical to note that": ["importantly,"],
+    "it is important to note that": ["keep in mind that", "note that"],
+    "it is worth noting that": ["keep in mind that", ""],
+    "it is worth mentioning that": ["note that", ""],
+    "it is critical to note that": ["keep in mind that", ""],
     "leverage": ["use", "apply"],
     "leverages": ["uses", "applies"],
     "leveraged": ["used", "applied"],
@@ -283,7 +283,7 @@ AI_REPLACEMENTS: dict[str, list[str]] = {
     "beacon of": ["symbol of", "model of"],
     "a myriad of": ["many", "numerous"],
     "a plethora of": ["many", "numerous"],
-    "showcasing": ["showing", "demonstrating"],
+    "showcasing": ["showing", "presenting", "displaying"],
     "showcase": ["show", "present"],
     "showcases": ["shows", "presents"],
     "underscores the importance of": ["highlights the importance of", "stresses the need for"],
@@ -300,7 +300,7 @@ AI_REPLACEMENTS: dict[str, list[str]] = {
     "trailblazing": ["innovative", "original"],
     "paradigm shift": ["major change", "significant shift"],
     "visionary": ["forward-thinking", "strategic"],
-    "disruptive": ["transformative", "game-changing"],
+    "disruptive": ["major", "unsettling", "radical"],
     "holistic": ["complete", "broad", "overall"],
     "in the realm of": ["in the area of", "in the field of"],
     "a myriad of": ["many", "a wide range of", "numerous"],
@@ -322,11 +322,35 @@ AI_REPLACEMENTS: dict[str, list[str]] = {
     "synergies": ["collaborations", "partnerships"],
     "synergize": ["collaborate", "work together"],
     "holistically": ["broadly", "as a whole", "comprehensively"],
-    "notably": ["for example", "in particular", "specifically"],
-    "importantly": ["critically", "the key point is"],
+    "notably": ["specifically", "in particular"],
+    "importantly": ["above all", "even more"],
     "consequently": ["as a result", "so", "therefore"],
-    "often": ["regularly", "at times", "in many cases"],
-    "typically": ["usually", "in most cases", "generally"],
+    "often": ["frequently", "regularly", "commonly"],
+    "typically": ["usually", "most times", "as a rule"],
+    "ever-evolving": ["changing", "shifting"],
+    "cornerstone": ["foundation", "core"],
+    "catalyst": ["spark", "driver"],
+    "linchpin": ["anchor", "core"],
+    "bolster": ["strengthen", "back up"],
+    "bolsters": ["strengthens", "backs up"],
+    "bolstering": ["strengthening", "backing up"],
+    "cultivate": ["build", "grow"],
+    "cultivates": ["builds", "grows"],
+    "cultivating": ["building", "growing"],
+    "mitigate": ["reduce", "limit"],
+    "mitigates": ["reduces", "limits"],
+    "mitigating": ["reducing", "limiting"],
+    "empower": ["help", "equip"],
+    "empowers": ["helps", "equips"],
+    "empowering": ["helping", "equipping"],
+    "elevate": ["lift", "raise"],
+    "elevates": ["lifts", "raises"],
+    "elevating": ["lifting", "raising"],
+    "in an era where": ["at a time when", "now that"],
+    "in a world where": ["today, when", "now that"],
+    "serves as a reminder": ["reminds us"],
+    "plays a pivotal role": ["drives", "shapes"],
+    "paves the way": ["opens the door", "leads"],
     # --- Generic language post-processing replacements ---
     "various aspects of": ["parts of", "areas of"],
     "various factors": ["these factors", "the key factors"],
@@ -760,6 +784,72 @@ def strip_rlhf_voice(text: str) -> str:
     return text.strip()
 
 
+def break_participial_tails(text: str) -> str:
+    """
+    Breaks trailing AI participial clauses (', ensuring...', ', enabling...', ', fostering...', etc.)
+    into clean finite follow-up sentences when both halves are substantial.
+    """
+    if not text or not text.strip():
+        return text
+
+    _PARTICIPIAL_TAIL_MAP = {
+        "ensuring that": "That makes sure",
+        "ensuring": "That makes sure",
+        "enabling": "That lets",
+        "allowing": "That lets",
+        "leading to": "That leads to",
+        "resulting in": "That results in",
+        "making": "That makes",
+        "creating": "That creates",
+        "providing": "That provides",
+        "fostering": "That encourages",
+        "highlighting": "That shows",
+        "driving": "That drives",
+        "offering": "That gives",
+        "supporting": "That backs",
+        "enhancing": "That improves",
+        "improving": "That improves",
+        "promoting": "That encourages",
+    }
+
+    phrases_sorted = sorted(_PARTICIPIAL_TAIL_MAP.keys(), key=len, reverse=True)
+    tail_regex = re.compile(
+        r',\s*(' + '|'.join(re.escape(p) for p in phrases_sorted) + r')\s+([^.!?]+)[.!?]?$',
+        re.IGNORECASE,
+    )
+
+    paras = text.split('\n\n')
+    out_paras = []
+    for para in paras:
+        if not para.strip():
+            out_paras.append(para)
+            continue
+        sentences = _split_sentences(para)
+        new_sents = []
+        for s in sentences:
+            words = s.split()
+            if len(words) < 12:
+                new_sents.append(s)
+                continue
+            m = tail_regex.search(s)
+            if not m:
+                new_sents.append(s)
+                continue
+            head = s[:m.start()].strip().rstrip(',')
+            phrase_key = m.group(1).lower()
+            tail_rest = m.group(2).strip()
+            # Guard against breaking A, B, and C list items or tiny tails
+            if len(head.split()) >= 5 and len(tail_rest.split()) >= 3 and not tail_rest.lower().startswith(('and ', 'or ')):
+                prefix = _PARTICIPIAL_TAIL_MAP[phrase_key]
+                new_sents.append(head + '.')
+                new_sents.append(f"{prefix} {tail_rest}".rstrip('.') + '.')
+            else:
+                new_sents.append(s)
+        out_paras.append(_join_sentences(new_sents))
+
+    return '\n\n'.join(out_paras)
+
+
 def signal_targeted_cleanup(text: str, mode: str = 'standard') -> str:
     """
     Master signal-targeted post-processor. Directly attacks each AI checker
@@ -769,11 +859,17 @@ def signal_targeted_cleanup(text: str, mode: str = 'standard') -> str:
     if not text or len(text) < 10:
         return text
 
-    # Signal A: AI vocabulary (already handled by adjust_lexical_sophistication, but catch stragglers)
-    text = adjust_lexical_sophistication(text, DEFAULT_PROFILE, random.Random(42))
+    seed_val = int(hashlib.md5(text.encode('utf-8')).hexdigest()[:8], 16)
+    profile = MODE_PROFILES.get(str(mode).lower(), DEFAULT_PROFILE)
+
+    # Signal A: AI vocabulary (catch stragglers with deterministic text-derived seed)
+    text = adjust_lexical_sophistication(text, profile, random.Random(seed_val))
 
     # Signal C: Hedge surgery
     text = strip_hedge_words(text)
+
+    # Signal D: Trailing participial clause surgery
+    text = break_participial_tails(text)
 
     # Signal F: Transition word fingerprints
     text = strip_transition_fingerprints(text)
@@ -1152,15 +1248,32 @@ def enforce_short_sentences(text: str, max_words: int = 20) -> str:
 
 def disrupt_sentence_rhythm(text: str, short_threshold: int = 8) -> str:
     """
-    Disrupts robotic, metronomic sentence rhythm by identifying consecutive short clauses
-    and merging them with natural connective punctuation or phrasing, preventing AI rhythmic tells.
-    Always uses proper conjunctions to avoid comma splices.
+    Disrupts robotic, metronomic sentence rhythm:
+    1. Merges runs of 3+ consecutive short (< short_threshold) sentences while preserving
+       isolated punchy short sentences that provide human burstiness.
+    2. Breaks runs of 4+ consecutive uniform mid-band sentences (12-20 words within 4 words
+       of each other) by combining one adjacent pair into a longer compound sentence.
     """
     if not text or not text.strip():
         return text
 
     paragraphs = text.split('\n\n')
     processed_paras = []
+
+    def _merge_pair(s1: str, s2: str) -> str:
+        first_clean = s1.rstrip('.!?')
+        second_clean = s2
+        second_words = second_clean.split()
+        first_word_s2 = second_words[0].lower() if second_words else ""
+        is_proper = (
+            second_words
+            and second_words[0][0].isupper()
+            and second_words[0] not in ("It", "This", "They", "We", "You", "He", "She", "The", "A", "An")
+        )
+        formatted_s2 = second_clean if is_proper else (second_clean[0].lower() + second_clean[1:] if len(second_clean) > 1 else second_clean)
+        if first_word_s2 in ("and", "but", "so", "yet", "or"):
+            return f"{first_clean}, {formatted_s2}"
+        return f"{first_clean}, and {formatted_s2}"
 
     for para in paragraphs:
         if not para.strip():
@@ -1172,41 +1285,44 @@ def disrupt_sentence_rhythm(text: str, short_threshold: int = 8) -> str:
             processed_paras.append(para)
             continue
 
+        # Pass 1: Merge only runs of 3+ consecutive choppy short sentences
         result = []
         i = 0
         while i < len(sentences):
-            words_curr = len(sentences[i].split())
             if (
-                i + 1 < len(sentences)
-                and words_curr < short_threshold
+                i + 2 < len(sentences)
+                and len(sentences[i].split()) < short_threshold
                 and len(sentences[i + 1].split()) < short_threshold
-                and not sentences[i].endswith('?')
-                and not sentences[i + 1].endswith('?')
-                and not sentences[i].endswith('!')
-                and not sentences[i + 1].endswith('!')
+                and len(sentences[i + 2].split()) < short_threshold
+                and not sentences[i].endswith(('?', '!'))
+                and not sentences[i + 1].endswith(('?', '!'))
             ):
-                first_clean = sentences[i].rstrip('.!?')
-                second_clean = sentences[i + 1]
-                second_words = second_clean.split()
-                first_word_s2 = second_words[0].lower() if second_words else ""
-
-                # Preserve capitalization for 'I' or proper nouns
-                is_proper = (
-                    second_words
-                    and second_words[0][0].isupper()
-                    and second_words[0] not in ("It", "This", "They", "We", "You", "He", "She", "The", "A", "An")
-                )
-                formatted_s2 = second_clean if is_proper else (second_clean[0].lower() + second_clean[1:] if len(second_clean) > 1 else second_clean)
-
-                if first_word_s2 in ("and", "but", "so", "yet", "or"):
-                    result.append(f"{first_clean}, {formatted_s2}")
-                else:
-                    # Use coordinating conjunction to prevent comma splice
-                    result.append(f"{first_clean}, and {formatted_s2}")
+                result.append(_merge_pair(sentences[i], sentences[i + 1]))
                 i += 2
             else:
                 result.append(sentences[i])
                 i += 1
+
+        # Pass 2: Break runs of 4+ consecutive uniform mid-band sentences (12-20 words)
+        if len(result) >= 4:
+            final_sents = []
+            j = 0
+            while j < len(result):
+                if j + 3 < len(result):
+                    window_lens = [len(result[k].split()) for k in range(j, j + 4)]
+                    if (
+                        all(12 <= l <= 20 for l in window_lens)
+                        and max(window_lens) - min(window_lens) <= 4
+                        and not result[j + 1].endswith(('?', '!'))
+                        and not result[j + 2].endswith(('?', '!'))
+                    ):
+                        final_sents.append(result[j])
+                        final_sents.append(_merge_pair(result[j + 1], result[j + 2]))
+                        j += 3
+                        continue
+                final_sents.append(result[j])
+                j += 1
+            result = final_sents
 
         processed_paras.append(" ".join(result))
 
@@ -1570,82 +1686,16 @@ def inject_pronoun_subjects(text: str, rng: random.Random) -> str:
 
 def inject_micro_sentences(text: str, rng: random.Random) -> str:
     """
-    Injects very short sentences (3-7 words) as rhythm breaks to satisfy the
-    external detector's burstiness requirement (human text has ~5.8% sentences ≤8 words
-    vs AI's 2.4%).
-    Targets: at least 12% of sentences should be ≤8 words.
-
-    Uses context-derived micro-sentences instead of canned templates to avoid
-    injecting nonsensical statements that break readability.
+    Retained for API compatibility; returns text unchanged without injecting canned filler templates.
+    Burstiness is achieved through prompt engineering, participial-tail splitting, and rhythm variation.
     """
-    if not text:
-        return text
-
-    sentences = _split_sentences(text)
-    total = len(sentences)
-    if total < 5:
-        return text
-
-    # Count existing micro sentences
-    micro_count = sum(1 for s in sentences if len(s.split()) <= 8)
-    target_micro = max(1, int(total * 0.12))  # Target 12% (reduced from 18% to avoid clutter)
-
-    if micro_count >= target_micro:
-        return text
-
-    # Context-aware micro-sentence generation:
-    # Instead of injecting random canned phrases, derive short follow-ups from the
-    # preceding sentence's content to maintain coherence.
-    def _derive_micro(prev_sent: str) -> Optional[str]:
-        """Generate a contextually appropriate micro-sentence based on the previous sentence."""
-        prev_lower = prev_sent.lower()
-
-        # If the previous sentence mentions a positive outcome
-        if any(w in prev_lower for w in ['improve', 'better', 'boost', 'increase', 'grow',
-                                          'success', 'benefit', 'advantage', 'gain']):
-            return rng.choice(["It pays off.", "The results show.", "It makes a difference."])
-
-        # If the previous sentence mentions a problem or challenge
-        if any(w in prev_lower for w in ['problem', 'issue', 'challenge', 'difficult', 'hard',
-                                          'struggle', 'fail', 'error', 'bug', 'risk', 'danger']):
-            return rng.choice(["It's a real issue.", "That's the catch.", "It happens often."])
-
-        # If the previous sentence mentions importance or significance
-        if any(w in prev_lower for w in ['important', 'essential', 'vital', 'critical',
-                                          'necessary', 'required', 'must', 'need']):
-            return rng.choice(["It really matters.", "It can't be skipped."])
-
-        # If the previous sentence mentions time or process
-        if any(w in prev_lower for w in ['process', 'step', 'phase', 'stage', 'time',
-                                          'years', 'months', 'weeks', 'days']):
-            return rng.choice(["It takes time.", "Every step counts."])
-
-        # Generic but natural follow-ups (sparingly used)
-        return None  # Don't inject if no good contextual match
-
-    needed = target_micro - micro_count
-    result = []
-    inserted = 0
-    for i, sent in enumerate(sentences):
-        result.append(sent)
-        # Insert after longer sentences (14+ words) at natural intervals
-        if (inserted < needed
-                and i > 0
-                and i < total - 1
-                and len(sent.split()) >= 14
-                and (i % rng.randint(3, 5) == 0)):
-            micro = _derive_micro(sent)
-            if micro:
-                result.append(micro)
-                inserted += 1
-
-    return _join_sentences(result)
+    return text
 
 
-def enforce_short_sentences_aggressive(text: str, max_words: int = 18) -> str:
+def enforce_short_sentences_aggressive(text: str, max_words: int = 26) -> str:
     """
-    Sentence splitting that breaks compound sentences at natural conjunction boundaries.
-    Never creates fragments by blindly splitting at mid-sentence commas.
+    Sentence splitting that breaks overly long compound sentences (>max_words) at natural
+    conjunction boundaries while preserving human 18-26 word sentence variance.
     """
     return enforce_short_sentences(text, max_words=max_words)
 
@@ -1887,9 +1937,10 @@ def humanize(
         text = apply_context_aware_contractions(text, profile, rng)
         text = adjust_lexical_sophistication(text, profile, rng)
 
-    # Step 3: Strip formulaic summary patterns, rhetorical scaffolding, negation pivots & hedges
+    # Step 3: Strip formulaic summary patterns, rhetorical scaffolding, participial tails & hedges
     text = strip_formulaic_patterns_and_summaries(text)
     text = strip_rhetorical_scaffolding(text)
+    text = break_participial_tails(text)
     text = strip_hedge_words(text)
     text = strip_transition_fingerprints(text)
     text = strip_rlhf_voice(text)
@@ -1901,8 +1952,8 @@ def humanize(
     # Step 3.6: Generic vocabulary replacement
     text = simplify_generic_vocabulary(text, rng)
 
-    # Step 3.7: Enforce short sentences aggressively (max 16 words)
-    text = enforce_short_sentences_aggressive(text, max_words=16)
+    # Step 3.7: Split overly bloated run-on sentences while preserving human variance
+    text = enforce_short_sentences_aggressive(text, max_words=28)
 
     # Step 3.8: Fix any dangling dependent clause sentence fragments
     text = fix_sentence_fragments(text)
@@ -1910,8 +1961,8 @@ def humanize(
     # Step 3.9: Pronoun subject injection (break noun-subject pattern)
     text = inject_pronoun_subjects(text, rng)
 
-    # Step 3.10: Micro-sentence injection (burstiness for external detectors)
-    text = inject_micro_sentences(text, rng)
+    # Step 3.10: Disrupt metronomic uniformity
+    text = disrupt_sentence_rhythm(text, short_threshold=8)
 
     # Step 3.11: Boost function word ratio with natural connective phrasing
     text = boost_function_words(text)
