@@ -42,6 +42,7 @@ from analyzer import calculate_grammar_score
 from ai_checker import AICheckEngine
 from validators import validate_human_statistics
 from prompts import build_naturalness_polish_prompt, build_targeted_surgical_prompt
+from markdown_handler import humanize_markdown_document
 
 logger = logging.getLogger(__name__)
 
@@ -61,12 +62,12 @@ class StandardHumanizePipeline:
         self.rewriter = rewriter or TextRewriter()
 
     @staticmethod
-    def _clean_candidate(text: str, mode_val: str) -> str:
+    def _clean_candidate(text: str, mode_val: str, preserve_markdown: bool = False) -> str:
         """Apply deterministic non-destructive cleanup without flattening burstiness."""
         out = extract_final_output(text) or text.strip()
-        out = strip_formatting_artifacts(out)
+        out = strip_formatting_artifacts(out, preserve_markdown=preserve_markdown)
         out = break_participial_tails(out)
-        out = signal_targeted_cleanup(out, mode=mode_val)
+        out = signal_targeted_cleanup(out, mode=mode_val, preserve_markdown=preserve_markdown)
         out = disrupt_sentence_rhythm(out, short_threshold=8)
         out = fix_sentence_fragments(out)
         out = grammar_repair(out)
@@ -139,6 +140,7 @@ class StandardHumanizePipeline:
         mode: RewriteMode = RewriteMode.STANDARD,
         level: RewriteLevel = RewriteLevel.MODERATE,
         apply_detection_feedback: bool = True,
+        preserve_markdown: bool = False,
     ) -> Dict[str, Any]:
         """
         Executes the multi-pass humanization chain with Best-of-N candidate selection,
@@ -161,12 +163,18 @@ class StandardHumanizePipeline:
         # ── Pass 1: Full structural rewrite ────────────────────────────────────
         logger.info("Pipeline Pass 1: Structural humanization rewrite")
         try:
-            pass1_raw = self.rewriter.rewrite(text, mode, level)
+            if preserve_markdown:
+                try:
+                    pass1_raw = self.rewriter.rewrite(text, mode, level, preserve_markdown=True)
+                except TypeError:
+                    pass1_raw = self.rewriter.rewrite(text, mode, level)
+            else:
+                pass1_raw = self.rewriter.rewrite(text, mode, level)
         except Exception as e1:
             logger.warning("Pass 1 LLM rewrite failed: %s. Falling back to rule-based humanizer.", e1)
-            pass1_raw = humanize(text, intensity=intensity, original_text=text, mode=mode_val)
+            pass1_raw = humanize(text, intensity=intensity, original_text=text, mode=mode_val, preserve_markdown=preserve_markdown)
 
-        pass1_out = self._clean_candidate(pass1_raw, mode_val)
+        pass1_out = self._clean_candidate(pass1_raw, mode_val, preserve_markdown=preserve_markdown)
         best_text = pass1_out
         best_score, best_report = self._score_candidate(best_text, text)
 
@@ -183,7 +191,7 @@ class StandardHumanizePipeline:
         step2_out = pass1_out
         try:
             polish_system, polish_user = build_naturalness_polish_prompt(
-                best_text, original_word_count, ai_report=best_report, mode=mode_val
+                best_text, original_word_count, ai_report=best_report, mode=mode_val, preserve_markdown=preserve_markdown
             )
             polish_result = self._call_llm_with_options(
                 polish_system,
@@ -194,7 +202,7 @@ class StandardHumanizePipeline:
                 prefer_fallback_model=True,
             )
             if polish_result and len(polish_result.split()) >= max(4, int(original_word_count * 0.72)):
-                cand2 = self._clean_candidate(polish_result, mode_val)
+                cand2 = self._clean_candidate(polish_result, mode_val, preserve_markdown=preserve_markdown)
                 if cand2:
                     step2_out = cand2
                     cand2_score, cand2_report = self._score_candidate(cand2, text)
@@ -247,7 +255,7 @@ class StandardHumanizePipeline:
                 )
 
                 # Pass A: Targeted rule-based surgery (keeps only if it improves/matches best_score)
-                cand_regex = signal_targeted_cleanup(final_result, mode=mode_val)
+                cand_regex = signal_targeted_cleanup(final_result, mode=mode_val, preserve_markdown=preserve_markdown)
                 cand_regex = break_participial_tails(cand_regex)
                 cand_regex = normalize_word_complexity(cand_regex)
                 cand_regex = enforce_short_sentences_aggressive(cand_regex, max_words=28)
@@ -272,7 +280,7 @@ class StandardHumanizePipeline:
                 if pass_num == 0 and (ai_report["overall_score"] >= 4 or not is_stat_valid_after):
                     try:
                         surg_system, surg_user = build_targeted_surgical_prompt(
-                            final_result, text, ai_report, mode=mode_val
+                            final_result, text, ai_report, mode=mode_val, preserve_markdown=preserve_markdown
                         )
                         surg_raw = self._call_llm_with_options(
                             surg_system,
@@ -283,7 +291,7 @@ class StandardHumanizePipeline:
                             prefer_fallback_model=True,
                         )
                         if surg_raw and len(surg_raw.split()) >= max(4, int(original_word_count * 0.72)):
-                            cand_surg = self._clean_candidate(surg_raw, mode_val)
+                            cand_surg = self._clean_candidate(surg_raw, mode_val, preserve_markdown=preserve_markdown)
                             surg_score, surg_report = self._score_candidate(cand_surg, text)
                             if surg_score < best_score or (
                                 surg_score <= best_score and surg_report["overall_score"] < ai_report["overall_score"]
@@ -309,7 +317,7 @@ class StandardHumanizePipeline:
             try:
                 polished_raw = self.rewriter.grammar_polish(final_result)
                 if polished_raw and len(polished_raw.split()) >= int(len(final_result.split()) * 0.85):
-                    polished = strip_formatting_artifacts(polished_raw)
+                    polished = strip_formatting_artifacts(polished_raw, preserve_markdown=preserve_markdown)
                     polished = break_participial_tails(polished)
                     polished = clean_erroneous_punctuation(polished)
                     _, post_polish_issues = calculate_grammar_score(polished)
@@ -342,12 +350,25 @@ class StandardHumanizePipeline:
         mode: RewriteMode = RewriteMode.STANDARD,
         level: RewriteLevel = RewriteLevel.MODERATE,
         target_lang: str = "en",
+        preserve_markdown: bool = False,
     ) -> str:
         """
         Main entry point for processing text while preserving list and paragraph structure.
         """
         if not text or not text.strip():
             return text
+
+        if preserve_markdown:
+            return humanize_markdown_document(
+                text,
+                lambda chunk: self.run_standard_chain(
+                    chunk,
+                    target_lang=target_lang,
+                    mode=mode,
+                    level=level,
+                    preserve_markdown=True,
+                )["result"],
+            )
 
         lines = text.split('\n')
         is_list = len(lines) >= 2 and any(

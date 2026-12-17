@@ -1,0 +1,360 @@
+/* ── Scoped WYSIWYG Markdown Document & Controls Stylesheet ─────────────────── */
+
+.md-wysiwyg {
+  white-space: normal;
+  word-break: break-word;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 0.94rem;
+  line-height: 1.7;
+}
+
+.md-wysiwyg > :first-child {
+  margin-top: 0;
+}
+
+.md-wysiwyg > :last-child {
+  margin-bottom: 0;
+}
+
+.md-wysiwyg h1,
+.md-wysiwyg h2,
+.md-wysiwyg h3,
+.md-wysiwyg h4,
+.md-wysiwyg h5,
+.md-wysiwyg h6 {
+  font-family: var(--font-heading);
+  color: var(--text-primary);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  margin: 1.15em 0 0.5em;
+}
+
+.md-wysiwyg h1 {
+  font-size: 1.55rem;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.md-wysiwyg h2 {
+  font-size: 1.28rem;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.md-wysiwyg h3 {
+  font-size: 1.1rem;
+}
+
+.md-wysiwyg h4 {
+  font-size: 0.98rem;
+}
+
+.md-wysiwyg h5,
+.md-wysiwyg h6 {
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.md-wysiwyg p {
+  margin: 0.65em 0;
+}
+
+.md-wysiwyg strong {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.md-wysiwyg em {
+  font-style: italic;
+}
+
+.md-wysiwyg del {
+  text-decoration: line-through;
+  opacity: 0.72;
+}
+
+.md-wysiwyg a {
+  color: var(--accent-blue, #38bdf8);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.md-wysiwyg a:hover {
+  opacity: 0.85;
+}
+
+.md-wysiwyg ul,
+.md-wysiwyg ol {
+  margin: 0.65em 0;
+  padding-left: 1.5em;
+}
+
+.md-wysiwyg ul {
+  list-style-type: disc;
+}
+
+.md-wysiwyg ol {
+  list-style-type: decimal;
+}
+
+.md-wysiwyg li {
+  margin: 0.3em 0;
+}
+
+.md-wysiwyg blockquote {
+  margin: 0.85em 0;
+  padding: 0.5em 0.95em;
+  border-left: 3px solid var(--accent-blue, #38bdf8);
+  background: rgba(56, 189, 248, 0.06);
+  color: var(--text-secondary);
+  border-radius: 0 8px 8px 0;
+}
+
+[data-theme="light"] .md-wysiwyg blockquote {
+  background: rgba(37, 99, 235, 0.05);
+}
+
+.md-wysiwyg hr {
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  margin: 1.25em 0;
+}
+
+.md-wysiwyg code {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .md-wysiwyg code {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+.md-wysiwyg .md-code-block {
+  margin: 0.9em 0;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+
+.md-wysiwyg .md-code-lang {
+  padding: 5px 12px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(148, 163, 184, 0.06);
+}
+
+.md-wysiwyg pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+
+.md-wysiwyg pre code {
+  padding: 0;
+  background: transparent;
+  border: none;
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+
+.md-wysiwyg .md-table-wrap {
+  margin: 0.95em 0;
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+}
+
+.md-wysiwyg table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+  text-align: left;
+}
+
+.md-wysiwyg thead {
+  background: rgba(148, 163, 184, 0.09);
+}
+
+[data-theme="light"] .md-wysiwyg thead {
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.md-wysiwyg th,
+.md-wysiwyg td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+  vertical-align: top;
+}
+
+.md-wysiwyg th:last-child,
+.md-wysiwyg td:last-child {
+  border-right: none;
+}
+
+.md-wysiwyg tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.md-wysiwyg th {
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.md-wysiwyg img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+}
+
+/* ── Input Preview Panel ───────────────────────────────────────────────── */
+
+.md-input-preview {
+  padding: 16px 20px;
+  min-height: 260px;
+  max-height: 480px;
+  overflow-y: auto;
+  background: transparent;
+}
+
+/* ── Segmented Toggle (WYSIWYG / Markdown) ─────────────────────────────── */
+
+.md-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  gap: 2px;
+}
+
+.md-view-toggle__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.md-view-toggle__btn:hover {
+  color: var(--text-primary);
+}
+
+.md-view-toggle__btn--active {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+[data-theme="light"] .md-view-toggle__btn--active {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+
+/* ── Preserved Info Banner (replaces negative warning) ─────────────────── */
+
+.md-preserved-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  margin: 0 16px 12px 16px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.24);
+  font-size: 0.81rem;
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+[data-theme="light"] .md-preserved-bar {
+  background: rgba(16, 185, 129, 0.07);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.md-preserved-bar__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.md-preserved-bar__icon {
+  color: #10b981;
+  flex-shrink: 0;
+}
+
+.md-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: var(--text-primary);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Download .md Action Button ────────────────────────────────────────── */
+
+.md-download-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #10b981;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.md-download-btn:hover {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.55);
+  transform: translateY(-1px);
+}
+
+[data-theme="light"] .md-download-btn {
+  background: rgba(5, 150, 105, 0.1);
+  border-color: rgba(5, 150, 105, 0.35);
+  color: #047857;
+}

@@ -9,6 +9,7 @@ interface TextInputProps {
   readOnly?: boolean;
   isOutput?: boolean;
   maxLength?: number;
+  onPaste?: React.ClipboardEventHandler<HTMLTextAreaElement>;
 }
 
 export default function TextInput({
@@ -18,6 +19,7 @@ export default function TextInput({
   readOnly = false,
   isOutput = false,
   maxLength = 10000,
+  onPaste,
 }: TextInputProps) {
   return (
     <div className="text-panel__wrapper">
@@ -30,6 +32,7 @@ export default function TextInput({
             onChange(e.target.value);
           }
         }}
+        onPaste={onPaste}
         placeholder={placeholder}
         readOnly={readOnly}
         spellCheck={!readOnly}

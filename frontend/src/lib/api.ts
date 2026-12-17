@@ -56,6 +56,7 @@ export interface RewriteRequest {
   text: string;
   mode: RewriteMode;
   level: RewriteLevel;
+  preserve_markdown?: boolean;
 }
 
 export interface TextStats {
@@ -145,6 +146,7 @@ export interface RewriteResponse {
   };
   ai_check?: AICheckReport;
   word_diff: DiffWord[];
+  is_markdown?: boolean;
 }
 
 export interface ApiError {

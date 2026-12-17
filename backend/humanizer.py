@@ -850,7 +850,7 @@ def break_participial_tails(text: str) -> str:
     return '\n\n'.join(out_paras)
 
 
-def signal_targeted_cleanup(text: str, mode: str = 'standard') -> str:
+def signal_targeted_cleanup(text: str, mode: str = 'standard', preserve_markdown: bool = False) -> str:
     """
     Master signal-targeted post-processor. Directly attacks each AI checker
     signal (A through I) with targeted regex surgery.
@@ -875,7 +875,7 @@ def signal_targeted_cleanup(text: str, mode: str = 'standard') -> str:
     text = strip_transition_fingerprints(text)
 
     # Signal G: Punctuation normalization (em dashes, semicolons, curly quotes)
-    text = strip_formatting_artifacts(text)
+    text = strip_formatting_artifacts(text, preserve_markdown=preserve_markdown)
 
     # Signal H: Rhetorical scaffolding
     text = strip_rhetorical_scaffolding(text)
@@ -1007,13 +1007,13 @@ def strip_outer_quotes(text: str) -> str:
     return s
 
 
-def strip_formatting_artifacts(text: str) -> str:
+def strip_formatting_artifacts(text: str, preserve_markdown: bool = False) -> str:
     """
     Enforces the typography rules:
     1. Curly quotes/apostrophes (“ ” ‘ ’) -> Straight quotes/apostrophes (" ')
     2. Em dashes and en dashes (—, –) -> Standard hyphens (-) or commas
     3. Semicolons (;) -> Commas or periods
-    4. Strip excessive asterisks and markdown bolding
+    4. Strip excessive asterisks and markdown bolding (unless preserve_markdown=True)
     """
     if not text:
         return text
@@ -1030,8 +1030,9 @@ def strip_formatting_artifacts(text: str) -> str:
     # Semicolons -> commas
     text = re.sub(r';\s*', ', ', text)
 
-    # Clean markdown bold/italics markers
-    text = re.sub(r'\*{2,}', '', text)
+    # Clean markdown bold/italics markers unless preserving markdown formatting
+    if not preserve_markdown:
+        text = re.sub(r'\*{2,}', '', text)
     return text
 
 
@@ -1893,6 +1894,7 @@ def humanize(
     intensity: float = 0.5,
     original_text: Optional[str] = None,
     mode: str = "standard",
+    preserve_markdown: bool = False,
 ) -> str:
     """
     Main entry point for advanced humanization engine.
@@ -1913,7 +1915,7 @@ def humanize(
     text = extract_final_output(text)
     text = strip_preamble(text)
     text = strip_outer_quotes(text)
-    text = strip_formatting_artifacts(text)
+    text = strip_formatting_artifacts(text, preserve_markdown=preserve_markdown)
 
     # Step 1: Resolve mode profile & deterministic PRNG
     mode_key = str(mode).lower() if mode else "standard"

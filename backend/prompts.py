@@ -250,7 +250,15 @@ def is_question_text(t: str) -> bool:
     return first_word in q_starters and len(s.split()) <= 15
 
 
-def build_rewrite_prompt(text: str, mode: str, level: int) -> tuple[str, str]:
+_MARKDOWN_PRESERVE_INSTRUCTION = (
+    "\n\nMARKDOWN PRESERVATION:\n"
+    "- Preserve existing inline Markdown formatting (**bold**, *italic*, [anchor](MDTOK...X) links) where appropriate.\n"
+    "- Any uppercase token matching MDTOK<digits>X is a locked code/link placeholder: keep it completely unchanged and verbatim.\n"
+    "- Do NOT add any Markdown headings (#), tables, or fenced code blocks (```) to your output."
+)
+
+
+def build_rewrite_prompt(text: str, mode: str, level: int, preserve_markdown: bool = False) -> tuple[str, str]:
     """Build system + user prompts for the rewrite stage."""
     mode_val = mode.value if hasattr(mode, 'value') else str(mode).lower()
     level_val = level.value if hasattr(level, 'value') else int(level)
@@ -265,6 +273,8 @@ VOICE & TONE:
 
 TRANSFORMATION LEVEL:
 {level_instruction}"""
+    if preserve_markdown:
+        system_prompt += _MARKDOWN_PRESERVE_INSTRUCTION
 
     ref = _STYLE_REFERENCES.get(mode_val, _STYLE_REFERENCES["standard"])
     word_cnt = len(text.split())
@@ -376,6 +386,7 @@ def build_naturalness_polish_prompt(
     original_word_count: int,
     ai_report: Optional[dict] = None,
     mode: str = "standard",
+    preserve_markdown: bool = False,
 ) -> tuple[str, str]:
     """Build a targeted naturalness polish prompt for the feedback loop.
     Targets perplexity, asymmetric burstiness, participial tails, and stylometry."""
@@ -435,6 +446,8 @@ def build_naturalness_polish_prompt(
         "- Keep the exact same number of paragraphs.\n"
         "- Output ONLY the revised text. No preamble, no explanation, no notes."
     )
+    if preserve_markdown:
+        system_prompt += _MARKDOWN_PRESERVE_INSTRUCTION
     user_prompt = f"Draft to revise (target ~{original_word_count} words):\n{draft}"
     return system_prompt, user_prompt
 
@@ -444,6 +457,7 @@ def build_targeted_surgical_prompt(
     original_text: str,
     ai_report: dict,
     mode: str = "standard",
+    preserve_markdown: bool = False,
 ) -> tuple[str, str]:
     """Build a forensic surgical revision prompt targeting the exact signals flagged on a draft."""
     word_count = len(original_text.split())
@@ -475,5 +489,7 @@ def build_targeted_surgical_prompt(
         "- 100% factual fidelity to the original meaning, numbers, dates, and technical terms.\n"
         "- Output ONLY the revised text."
     )
+    if preserve_markdown:
+        system_prompt += _MARKDOWN_PRESERVE_INSTRUCTION
     user_prompt = f"Target ~{word_count} words. Revise this draft:\n{draft}"
     return system_prompt, user_prompt

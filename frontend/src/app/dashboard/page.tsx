@@ -35,6 +35,8 @@ import {
   UploadCloud,
   FileText,
   FileUp,
+  Eye,
+  Code2,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import TextInput from '@/components/TextInput';
@@ -48,6 +50,12 @@ import { useTheme } from '@/hooks/useTheme';
 import DynamicSeo from '@/components/DynamicSeo';
 import LottieLoader from '@/components/LottieLoader';
 import TypewriterText from '@/components/TypewriterText';
+import MarkdownRenderer from '@/components/MarkdownRenderer';
+import {
+  detectMarkdown,
+  stripMarkdown,
+  getMarkdownDownloadFilename,
+} from '@/lib/markdown';
 import { getAvatarInitial } from '@/lib/utils';
 import {
   rewriteText,
@@ -132,10 +140,14 @@ export default function DashboardPage() {
   const [copied, setCopied] = useState(false);
   const [showHighlight, setShowHighlight] = useState(true);
 
-  // File upload state
+  // File upload & Markdown WYSIWYG state
   const [fileParsing, setFileParsing] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [isMarkdownUpload, setIsMarkdownUpload] = useState(false);
+  const [inputViewMode, setInputViewMode] = useState<'edit' | 'wysiwyg'>('edit');
+  const [outputViewMode, setOutputViewMode] = useState<'wysiwyg' | 'raw'>('wysiwyg');
 
   // Auth state
   const [user, setUser] = useState<UserType | null>(null);
@@ -284,7 +296,7 @@ export default function DashboardPage() {
   const handleProcessFile = async (file: File) => {
     if (!file) return;
 
-    const allowedExtensions = ['.docx', '.pdf', '.txt', '.md', '.rtf', '.csv'];
+    const allowedExtensions = ['.docx', '.pdf', '.txt', '.md', '.markdown', '.rtf', '.csv'];
     const fileName = file.name.toLowerCase();
     const isAllowed = allowedExtensions.some((ext) => fileName.endsWith(ext));
 
@@ -298,9 +310,11 @@ export default function DashboardPage() {
       return;
     }
 
+    const isMdExt = fileName.endsWith('.md') || fileName.endsWith('.markdown');
+
     setFileParsing(true);
     try {
-      if (fileName.endsWith('.txt') || fileName.endsWith('.md')) {
+      if (fileName.endsWith('.txt') || isMdExt) {
         const text = await file.text();
         const clean = text.trim();
         if (!clean) {
@@ -308,6 +322,9 @@ export default function DashboardPage() {
           return;
         }
         setInputText(clean);
+        setUploadedFileName(file.name);
+        setIsMarkdownUpload(isMdExt);
+        setInputViewMode(isMdExt || detectMarkdown(clean) ? 'wysiwyg' : 'edit');
         const words = clean.split(/\s+/).filter(Boolean).length;
         toast.success(`Loaded "${file.name}" (${words.toLocaleString()} words)`);
       } else {
@@ -317,6 +334,9 @@ export default function DashboardPage() {
           return;
         }
         setInputText(res.text);
+        setUploadedFileName(res.filename);
+        setIsMarkdownUpload(false);
+        setInputViewMode(detectMarkdown(res.text) ? 'wysiwyg' : 'edit');
         toast.success(`Loaded "${res.filename}" (${res.word_count.toLocaleString()} words)`);
       }
     } catch (err) {
@@ -390,9 +410,16 @@ export default function DashboardPage() {
     setIsLimitError(false);
 
     try {
-      const response = await rewriteText({ text: inputText, mode, level }, token);
+      const preserveMarkdown = isMarkdownUpload || detectMarkdown(inputText);
+      const response = await rewriteText(
+        { text: inputText, mode, level, preserve_markdown: preserveMarkdown },
+        token,
+      );
       setOutputText(response.rewritten);
       setResult(response);
+      if (response.is_markdown || preserveMarkdown) {
+        setOutputViewMode('wysiwyg');
+      }
       toast.success('Text humanized successfully!');
 
       if (token) {
@@ -422,6 +449,10 @@ export default function DashboardPage() {
     setResult(null);
     setError(null);
     setIsLimitError(false);
+    setUploadedFileName(null);
+    setIsMarkdownUpload(false);
+    setInputViewMode('edit');
+    setOutputViewMode('wysiwyg');
   };
 
   const handleCopy = async (text: string) => {
@@ -449,33 +480,48 @@ export default function DashboardPage() {
 
   const handleDownload = (text: string) => {
     const element = document.createElement('a');
-    const file = new Blob([text], { type: 'text/plain' });
-    element.href = URL.createObjectURL(file);
+    const file = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(file);
+    element.href = url;
     element.download = 'humanized_text.txt';
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
+    URL.revokeObjectURL(url);
   };
 
-  const hasMarkdown = (text: string): boolean => {
-    if (!text || !text.trim()) return false;
-    return /(\*\*|\*|__|_|#|`|\[.*?\]\(.*?\)|^[\s]*[\-\*]\s+|\d+\.\s+)/m.test(text);
+  const handleDownloadMarkdown = (text: string) => {
+    const element = document.createElement('a');
+    const file = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(file);
+    element.href = url;
+    element.download = getMarkdownDownloadFilename(uploadedFileName);
+    document.body.appendChild(element);
+    element.click();
+    document.body.removeChild(element);
+    URL.revokeObjectURL(url);
+  };
+
+  const inputIsMarkdown = isMarkdownUpload || detectMarkdown(inputText);
+  const outputIsMarkdown = Boolean(result?.is_markdown) || isMarkdownUpload || detectMarkdown(outputText);
+
+  const handleInputPaste: React.ClipboardEventHandler<HTMLTextAreaElement> = (e) => {
+    const pasted = e.clipboardData?.getData('text/plain') || '';
+    if (!pasted || !detectMarkdown(pasted)) return;
+    e.preventDefault();
+    const target = e.currentTarget;
+    const start = target.selectionStart ?? inputText.length;
+    const end = target.selectionEnd ?? inputText.length;
+    const combined = `${inputText.slice(0, start)}${pasted}${inputText.slice(end)}`.slice(0, 10000);
+    setInputText(combined);
+    setInputViewMode('wysiwyg');
   };
 
   const handleRemoveMarkdown = () => {
     if (!inputText) return;
-    const clean = inputText
-      .replace(/\*\*(.*?)\*\*/g, '$1')
-      .replace(/\*(.*?)\*/g, '$1')
-      .replace(/__(.*?)__/g, '$1')
-      .replace(/_(.*?)_/g, '$1')
-      .replace(/`([^`]+)`/g, '$1')
-      .replace(/```[\s\S]*?```/g, '')
-      .replace(/^#+\s+/gm, '')
-      .replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1')
-      .replace(/^\s*[\-\*]\s+/gm, '')
-      .replace(/^\s*\d+\.\s+/gm, '');
-    setInputText(clean);
+    setInputText(stripMarkdown(inputText));
+    setIsMarkdownUpload(false);
+    setInputViewMode('edit');
   };
 
   const getDynamicHumanScore = (res: RewriteResponse): number => {
@@ -856,11 +902,39 @@ export default function DashboardPage() {
                   )}
 
                   <div className="card-header-bar">
-                    <span className="card-header-bar__title">
+                    <span className="card-header-bar__title" style={{ flexWrap: 'wrap' }}>
                       <CircleDot size={10} color="var(--accent-blue)" />
                       Original Text
+                      {uploadedFileName && (
+                        <span className="md-file-pill" title={uploadedFileName}>
+                          <FileText size={11} />
+                          {uploadedFileName}
+                        </span>
+                      )}
                     </span>
-                    <div className="card-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div className="card-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      {inputIsMarkdown && (
+                        <div className="md-view-toggle" role="group" aria-label="Input view mode">
+                          <button
+                            type="button"
+                            className={`md-view-toggle__btn ${inputViewMode === 'wysiwyg' ? 'md-view-toggle__btn--active' : ''}`}
+                            onClick={() => setInputViewMode('wysiwyg')}
+                            title="Show rendered WYSIWYG preview"
+                          >
+                            <Eye size={12} />
+                            <span>WYSIWYG</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`md-view-toggle__btn ${inputViewMode === 'edit' ? 'md-view-toggle__btn--active' : ''}`}
+                            onClick={() => setInputViewMode('edit')}
+                            title="Edit raw Markdown source"
+                          >
+                            <Code2 size={12} />
+                            <span>Markdown</span>
+                          </button>
+                        </div>
+                      )}
                       <button
                         type="button"
                         className="card-header-upload-btn"
@@ -880,7 +954,7 @@ export default function DashboardPage() {
                         type="file"
                         ref={fileInputRef}
                         onChange={handleFileInputChange}
-                        accept=".docx,.pdf,.txt,.md,.rtf,.csv"
+                        accept=".docx,.pdf,.txt,.md,.markdown,.rtf,.csv"
                         style={{ display: 'none' }}
                       />
                       {inputText && (
@@ -897,26 +971,37 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <TextInput
-                    value={inputText}
-                    onChange={setInputText}
-                    placeholder="Paste or upload your AI-generated text here (.docx, .pdf, .txt, .md supported)..."
-                  />
+                  {inputIsMarkdown && inputViewMode === 'wysiwyg' ? (
+                    <div
+                      className="md-input-preview"
+                      onDoubleClick={() => setInputViewMode('edit')}
+                      title="Double-click to edit raw Markdown"
+                    >
+                      <MarkdownRenderer content={inputText} />
+                    </div>
+                  ) : (
+                    <TextInput
+                      value={inputText}
+                      onChange={setInputText}
+                      onPaste={handleInputPaste}
+                      placeholder="Paste or upload your AI-generated text or Markdown here (.docx, .pdf, .txt, .md supported)..."
+                    />
+                  )}
 
-                  {hasMarkdown(inputText) && (
-                    <div className="markdown-warning-box">
-                      <div className="markdown-warning-left">
-                        <AlertTriangle size={15} className="markdown-warning-icon" />
-                        <span>Markdown formatting can raise AI detection scores.</span>
+                  {inputIsMarkdown && (
+                    <div className="md-preserved-bar">
+                      <div className="md-preserved-bar__left">
+                        <ShieldCheck size={15} className="md-preserved-bar__icon" />
+                        <span>Markdown preserved — H1–H3 headings &amp; tables stay untouched</span>
                       </div>
                       <button
                         type="button"
                         className="remove-markdown-btn"
                         onClick={handleRemoveMarkdown}
-                        aria-label="Remove markdown formatting"
+                        aria-label="Strip markdown formatting"
                       >
                         <Type size={13} />
-                        <span>Remove Markdown</span>
+                        <span>Strip Markdown</span>
                       </button>
                     </div>
                   )}
@@ -982,7 +1067,41 @@ export default function DashboardPage() {
                           <span className="chip">{outputText.length} chars</span>
                         </div>
                       </span>
-                      <div className="card-header-actions">
+                      <div className="card-header-actions" style={{ flexWrap: 'wrap' }}>
+                        {outputIsMarkdown && (
+                          <div className="md-view-toggle" role="group" aria-label="Output view mode">
+                            <button
+                              type="button"
+                              className={`md-view-toggle__btn ${outputViewMode === 'wysiwyg' ? 'md-view-toggle__btn--active' : ''}`}
+                              onClick={() => setOutputViewMode('wysiwyg')}
+                              title="Show rendered WYSIWYG output"
+                            >
+                              <Eye size={12} />
+                              <span>WYSIWYG</span>
+                            </button>
+                            <button
+                              type="button"
+                              className={`md-view-toggle__btn ${outputViewMode === 'raw' ? 'md-view-toggle__btn--active' : ''}`}
+                              onClick={() => setOutputViewMode('raw')}
+                              title="Show raw Markdown output"
+                            >
+                              <Code2 size={12} />
+                              <span>Markdown</span>
+                            </button>
+                          </div>
+                        )}
+                        {(isMarkdownUpload || outputIsMarkdown) && (
+                          <button
+                            type="button"
+                            className="md-download-btn"
+                            onClick={() => handleDownloadMarkdown(outputText)}
+                            title={`Download ${getMarkdownDownloadFilename(uploadedFileName)}`}
+                            aria-label="Download Markdown file"
+                          >
+                            <Download size={14} />
+                            <span>Download .md</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="card-header-action-btn"
@@ -1000,8 +1119,8 @@ export default function DashboardPage() {
                           type="button"
                           className="card-header-action-btn"
                           onClick={() => handleDownload(outputText)}
-                          title="Download text"
-                          aria-label="Download humanized text"
+                          title="Download plain text (.txt)"
+                          aria-label="Download humanized plain text"
                         >
                           <Download size={16} />
                         </button>
@@ -1020,7 +1139,11 @@ export default function DashboardPage() {
                     </div>
 
                     <div className="output-text-content">
-                      <TypewriterText text={outputText} speed={12} />
+                      {outputIsMarkdown && outputViewMode === 'wysiwyg' ? (
+                        <MarkdownRenderer content={outputText} />
+                      ) : (
+                        <TypewriterText text={outputText} speed={12} />
+                      )}
                     </div>
 
                     <div className="card-footer-bar">
@@ -1030,6 +1153,16 @@ export default function DashboardPage() {
                         </span>
                         <span className="chip">{outputText.length} chars</span>
                       </div>
+                      {(isMarkdownUpload || outputIsMarkdown) && (
+                        <button
+                          type="button"
+                          className="md-download-btn"
+                          onClick={() => handleDownloadMarkdown(outputText)}
+                        >
+                          <Download size={14} />
+                          <span>Download .md</span>
+                        </button>
+                      )}
                     </div>
 
 

@@ -28,6 +28,7 @@ from similarity import calculate_similarity_metrics
 from nlp_analyzer import analyze_text_nlp
 from ai_checker import AICheckEngine, AICheckReport
 from humanize_pipeline import get_standard_pipeline, StandardHumanizePipeline
+from markdown_handler import has_markdown_syntax
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,10 @@ class RewriteRequest(BaseModel):
     text: str = Field(..., min_length=1, description="The text to rewrite")
     mode: RewriteMode = Field(default=RewriteMode.STANDARD, description="Rewrite style mode")
     level: RewriteLevel = Field(default=RewriteLevel.MODERATE, description="Rewrite intensity level (1-3)")
+    preserve_markdown: Optional[bool] = Field(
+        default=None,
+        description="Preserve Markdown structure and keep headings/tables verbatim. Auto-detected if omitted.",
+    )
 
 
 class AnalyzeRequest(BaseModel):
@@ -121,6 +126,7 @@ class RewriteResponse(BaseModel):
     nlp_analysis: Optional[dict] = None
     ai_check: Optional[dict] = None
     word_diff: list[dict]
+    is_markdown: bool = False
 
 
 # ── Endpoints ───────────────────────────────────────────────────────────────
@@ -155,7 +161,7 @@ async def parse_uploaded_file(
 
     extracted_text = ""
 
-    if filename_lower.endswith(('.txt', '.md', '.rtf', '.csv', '.json')):
+    if filename_lower.endswith(('.txt', '.md', '.markdown', '.rtf', '.csv', '.json')):
         try:
             extracted_text = content.decode('utf-8')
         except UnicodeDecodeError:
@@ -280,37 +286,51 @@ async def rewrite_text(
             detail=f"Input text exceeds maximum absolute length of {MAX_INPUT_LENGTH} characters."
         )
 
-    # Step 0: Normalise formatting artifacts (§15–§19) before the LLM sees the text.
-    request_text_clean = strip_formatting_artifacts(request.text)
-    clean_text = sanitize_input(request_text_clean)
-    if not clean_text:
-        raise HTTPException(status_code=400, detail="Input text is empty after sanitization.")
+    is_markdown = (
+        request.preserve_markdown
+        if request.preserve_markdown is not None
+        else has_markdown_syntax(request.text)
+    )
 
-    def extract_document_title(text: str) -> tuple[Optional[str], str]:
-        if not text:
+    if is_markdown:
+        clean_text = request.text.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not clean_text:
+            raise HTTPException(status_code=400, detail="Input text is empty after sanitization.")
+        doc_title, text_body = None, clean_text
+    else:
+        # Step 0: Normalise formatting artifacts (§15–§19) before the LLM sees the text.
+        request_text_clean = strip_formatting_artifacts(request.text)
+        clean_text = sanitize_input(request_text_clean)
+        if not clean_text:
+            raise HTTPException(status_code=400, detail="Input text is empty after sanitization.")
+
+        def extract_document_title(text: str) -> tuple[Optional[str], str]:
+            if not text:
+                return None, text
+            lines = [l.strip() for l in text.strip().split('\n') if l.strip()]
+            if not lines:
+                return None, text
+            first_line = lines[0]
+            words = first_line.split()
+            is_title = False
+            if first_line.startswith(('#', 'Title:', 'TITLE:', 'Heading:', 'HEADING:')):
+                is_title = True
+            elif len(words) <= 12 and not any(punct in first_line for punct in ('.', '!', '?', ';', ':')):
+                is_title = True
+
+            if is_title and len(lines) > 1:
+                title = first_line
+                body_start_idx = text.find(first_line) + len(first_line)
+                body_text = text[body_start_idx:].strip()
+                return title, body_text
             return None, text
-        lines = [l.strip() for l in text.strip().split('\n') if l.strip()]
-        if not lines:
-            return None, text
-        first_line = lines[0]
-        words = first_line.split()
-        is_title = False
-        if first_line.startswith(('#', 'Title:', 'TITLE:', 'Heading:', 'HEADING:')):
-            is_title = True
-        elif len(words) <= 12 and not any(punct in first_line for punct in ('.', '!', '?', ';', ':')):
-            is_title = True
 
-        if is_title and len(lines) > 1:
-            title = first_line
-            body_start_idx = text.find(first_line) + len(first_line)
-            body_text = text[body_start_idx:].strip()
-            return title, body_text
-        return None, text
+        doc_title, text_body = extract_document_title(clean_text)
 
-    doc_title, text_body = extract_document_title(clean_text)
+    cache_mode = f"{request.mode.value}:md" if is_markdown else request.mode.value
 
     # Step B: Check Redis cache
-    cached_output = get_cached_rewrite(clean_text, request.mode.value, request.level.value)
+    cached_output = get_cached_rewrite(clean_text, cache_mode, request.level.value)
     if cached_output:
         logger.info("Serving rewrite from Redis cache.")
         rewritten = cached_output
@@ -323,7 +343,8 @@ async def rewrite_text(
                 target_text,
                 mode=request.mode,
                 level=request.level,
-                target_lang="en"
+                target_lang="en",
+                preserve_markdown=is_markdown,
             )
 
             # Re-attach document title if present
@@ -331,7 +352,7 @@ async def rewrite_text(
                 rewritten = f"{doc_title}\n\n{rewritten}"
 
             # Store in Redis cache
-            set_cached_rewrite(clean_text, request.mode.value, request.level.value, rewritten)
+            set_cached_rewrite(clean_text, cache_mode, request.level.value, rewritten)
         except Exception as e:
             logger.error("Rewrite error: %s", e)
             raise HTTPException(
@@ -396,6 +417,7 @@ async def rewrite_text(
         nlp_analysis=nlp_data,
         ai_check=ai_check_data,
         word_diff=word_diff,
+        is_markdown=is_markdown,
     )
 
 

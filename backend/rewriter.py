@@ -530,7 +530,7 @@ class TextRewriter:
 
         return self._call_llm_conversation(messages, temperature=temperature)
 
-    def rewrite(self, text: str, mode: RewriteMode, level: RewriteLevel) -> str:
+    def rewrite(self, text: str, mode: RewriteMode, level: RewriteLevel, preserve_markdown: bool = False) -> str:
         """
         Rewrite the text using the specified mode and level with level-scaled sampling.
         """
@@ -542,7 +542,7 @@ class TextRewriter:
         else:
             temp, freq_p, pres_p = 1.15, 0.45, 0.30
 
-        system_prompt, user_prompt = build_rewrite_prompt(text, mode, level)
+        system_prompt, user_prompt = build_rewrite_prompt(text, mode, level, preserve_markdown=preserve_markdown)
         pass1_result = self._call_llm(
             system_prompt,
             user_prompt,
