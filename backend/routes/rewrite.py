@@ -2,10 +2,9 @@
 API routes for the rewrite pipeline with MySQL history logging and 10-humanization limit enforcement.
 """
 
-import os
 import uuid
 import logging
-from typing import Optional, List
+from typing import Optional
 import io
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, Header, Depends, UploadFile, File
@@ -13,63 +12,20 @@ from pydantic import BaseModel, Field
 
 from config import RewriteMode, RewriteLevel, MAX_INPUT_LENGTH, MIN_INPUT_WORDS
 from analyzer import analyze
-from rewriter import TextRewriter, RewriteError
-from verifier import MeaningVerifier
-from translator import TranslationBouncer
 from utils import count_changes, compute_reading_time, sanitize_input, compute_word_diff
-from humanizer import humanize, strip_formatting_artifacts, enforce_short_sentences, add_burstiness, clean_erroneous_punctuation
-from perplexity import PerplexityOptimizer
-from validators import validate_human_statistics
-
+from rewrite_quality import consistency_issue
 from db import execute_query, fetch_all, fetch_one
 from routes.auth import get_optional_user_from_token, get_current_user_from_token, UserResponse
 from cache_limiter import get_cached_rewrite, set_cached_rewrite, is_rate_limited
 from similarity import calculate_similarity_metrics
 from nlp_analyzer import analyze_text_nlp
-from ai_checker import AICheckEngine, AICheckReport
-from humanize_pipeline import get_standard_pipeline, StandardHumanizePipeline
+from ai_checker import AICheckEngine
+from humanize_pipeline import get_standard_pipeline
 from markdown_handler import has_markdown_syntax
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["rewrite"])
-
-# ── Singletons ──────────────────────────────────────────────────────────────
-
-_rewriter: TextRewriter | None = None
-_verifier: MeaningVerifier | None = None
-_bouncer: TranslationBouncer | None = None
-_perplexity_optimizer: PerplexityOptimizer | None = None
-_standard_pipeline: StandardHumanizePipeline | None = None
-
-
-def get_rewriter() -> TextRewriter:
-    global _rewriter
-    if _rewriter is None:
-        _rewriter = TextRewriter()
-    return _rewriter
-
-
-def get_verifier() -> MeaningVerifier:
-    global _verifier
-    if _verifier is None:
-        _verifier = MeaningVerifier()
-    return _verifier
-
-
-def get_bouncer() -> TranslationBouncer:
-    global _bouncer
-    if _bouncer is None:
-        _bouncer = TranslationBouncer()
-    return _bouncer
-
-
-def get_perplexity_optimizer() -> PerplexityOptimizer:
-    global _perplexity_optimizer
-    if _perplexity_optimizer is None:
-        _perplexity_optimizer = PerplexityOptimizer()
-    return _perplexity_optimizer
-
 
 # ── Models ──────────────────────────────────────────────────────────────────
 
@@ -298,9 +254,8 @@ async def rewrite_text(
             raise HTTPException(status_code=400, detail="Input text is empty after sanitization.")
         doc_title, text_body = None, clean_text
     else:
-        # Step 0: Normalise formatting artifacts (§15–§19) before the LLM sees the text.
-        request_text_clean = strip_formatting_artifacts(request.text)
-        clean_text = sanitize_input(request_text_clean)
+        # Compare the rewrite with the user's actual wording and punctuation.
+        clean_text = sanitize_input(request.text.replace("\r\n", "\n").replace("\r", "\n"))
         if not clean_text:
             raise HTTPException(status_code=400, detail="Input text is empty after sanitization.")
 
@@ -327,7 +282,7 @@ async def rewrite_text(
 
         doc_title, text_body = extract_document_title(clean_text)
 
-    cache_mode = f"{request.mode.value}:md" if is_markdown else request.mode.value
+    cache_mode = f"plain-v2:{request.mode.value}" + (":md" if is_markdown else "")
 
     # Step B: Check Redis cache
     cached_output = get_cached_rewrite(clean_text, cache_mode, request.level.value)
@@ -366,8 +321,12 @@ async def rewrite_text(
     # Step D: spaCy NLP Analysis
     nlp_data = analyze_text_nlp(rewritten)
 
-    meaning_preserved = True
-    meaning_reason = "Factual accuracy preserved."
+    issue = consistency_issue(clean_text, rewritten)
+    meaning_preserved = issue is None and sim_metrics["meaning_preservation_score"] >= 50
+    meaning_reason = issue or (
+        "Local consistency and text similarity checks passed. Review important facts."
+        if meaning_preserved else "Low text similarity. Compare the rewrite with the original."
+    )
 
     # Step E: Textstat, word diff stats & forensic AI-check
     original_stats = analyze(clean_text)

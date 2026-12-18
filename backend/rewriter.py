@@ -8,7 +8,6 @@ Text Rewriter module supporting:
 
 import threading
 import logging
-import random
 from typing import Optional, List, Dict, Any
 import httpx
 from groq import Groq, APIError, APITimeoutError, RateLimitError, AuthenticationError
@@ -166,10 +165,13 @@ class TextRewriter:
                 resp = httpx.post(url, headers=headers, json=payload, timeout=API_TIMEOUT)
             resp.raise_for_status()
             data = resp.json()
+            if data["choices"][0].get("finish_reason") == "length":
+                raise RewriteError("Model output was truncated.")
             content = data["choices"][0]["message"]["content"]
             if content and content.strip():
                 clean_c = extract_final_output(content)
-                return clean_c if clean_c else content.strip()
+                if clean_c:
+                    return clean_c
             raise RewriteError("OpenRouter returned empty response.")
         except Exception as ex:
             raise RewriteError(f"OpenRouter API Error ({target_model}): {ex}")
@@ -211,14 +213,15 @@ class TextRewriter:
             content = response.text
             if content and content.strip():
                 clean_c = extract_final_output(content)
-                return clean_c if clean_c else content.strip()
+                if clean_c:
+                    return clean_c
             raise RewriteError("Gemini API returned an empty response.")
         except Exception as err:
             err_msg = str(err)
             logger.warning("Gemini Key #%d call error: %s", key_num, err_msg)
             raise RewriteError(f"Gemini API Error (Key #{key_num}): {err_msg}")
 
-    def _call_gemini(self, system_prompt: str, user_prompt: str, key_override: Optional[str] = None) -> str:
+    def _call_gemini(self, system_prompt: str, user_prompt: str, key_override: Optional[str] = None, temperature: float = 0.5) -> str:
         """
         Make a single call to Gemini API using key rotation (or override key).
         """
@@ -229,7 +232,7 @@ class TextRewriter:
             key_num, api_key = get_next_gemini_key()
 
         full_prompt = f"{system_prompt}\n\nTask Instructions & User Text:\n{user_prompt}"
-        temp = round(random.uniform(0.85, 0.95), 2)
+        temp = min(max(temperature, 0.2), 1.0)
 
         try:
             from google import genai
@@ -250,7 +253,8 @@ class TextRewriter:
             content = response.text
             if content and content.strip():
                 clean_c = extract_final_output(content)
-                return clean_c if clean_c else content.strip()
+                if clean_c:
+                    return clean_c
             raise RewriteError("Gemini API returned an empty response.")
         except Exception as err:
             err_msg = str(err)
@@ -334,6 +338,8 @@ class TextRewriter:
                 else:
                     raise
 
+            if response.choices[0].finish_reason == "length":
+                raise RewriteError("Model output was truncated.")
             content = response.choices[0].message.content
             if not content:
                 raise RewriteError(f"Groq API (Key #{key_num}, model {target_model}) returned an empty response.")
@@ -341,14 +347,7 @@ class TextRewriter:
             # Strip <think>...</think> tags (safety net for 'raw' format responses).
             content_clean = extract_final_output(content)
             if not content_clean:
-                # Raw content exists but extract_final_output consumed it all (pure reasoning).
-                # Fall back to raw stripped content rather than raising.
-                logger.warning(
-                    "Groq API (Key #%d, model %s): extract_final_output returned empty "
-                    "(likely pure <think> output) — using raw content.",
-                    key_num, target_model,
-                )
-                content_clean = content.strip()
+                raise RewriteError("Model returned no edited text.")
             return content_clean
 
         except AuthenticationError:
@@ -454,7 +453,7 @@ class TextRewriter:
             for offset in range(len(GEMINI_API_KEYS)):
                 current_g_idx = (start_g_idx + offset) % len(GEMINI_API_KEYS)
                 try:
-                    res = self._call_gemini(system_prompt, user_prompt, key_override=GEMINI_API_KEYS[current_g_idx])
+                    res = self._call_gemini(system_prompt, user_prompt, key_override=GEMINI_API_KEYS[current_g_idx], temperature=temperature)
                     return res
                 except RewriteError as gemini_err:
                     logger.warning("Gemini Key #%d attempt failed: %s", current_g_idx + 1, gemini_err)
@@ -536,11 +535,11 @@ class TextRewriter:
         """
         level_val = level.value if hasattr(level, 'value') else int(level)
         if level_val == 1:
-            temp, freq_p, pres_p = 0.95, 0.25, 0.15
+            temp, freq_p, pres_p = 0.3, 0.0, 0.0
         elif level_val == 3:
-            temp, freq_p, pres_p = 1.28, 0.55, 0.35
+            temp, freq_p, pres_p = 0.8, 0.15, 0.05
         else:
-            temp, freq_p, pres_p = 1.15, 0.45, 0.30
+            temp, freq_p, pres_p = 0.55, 0.1, 0.0
 
         system_prompt, user_prompt = build_rewrite_prompt(text, mode, level, preserve_markdown=preserve_markdown)
         pass1_result = self._call_llm(

@@ -1,20 +1,13 @@
-"""
-Advanced Humanization & Text Stylistics Engine.
+"""Plain-language editing entry point and text analysis helpers.
 
-Implements safe, non-destructive post-processing to eliminate AI fingerprints:
-1. TYPOGRAPHY & FORMATTING NORMALIZATION: Straight quotes, zero em/en-dashes, zero semicolons, markdown cleanup.
-2. AI VOCABULARY & COPULA REFINEMENT: Replaces robotic AI verbs, copula avoidance ('serves as'), and clichés with natural equivalents.
-3. CONTEXT-AWARE CONTRACTION CALIBRATION: Calibrated to mode registers (Academic/Formal 1-4%, Casual/Natural 8-16%).
-4. FORMULAIC PATTERN & SUMMARY STRIPPING: Strips paragraph-ending recaps, robotic opener signposts, and negation framing.
-5. PUNCTUATION & BOUNDARY SANITIZATION: Non-destructive punctuation cleaning that strictly preserves all grammatical sentence boundaries.
-6. PARAGRAPH COUNT PARITY: Guarantees exact paragraph structure matching original input text.
+The production editor delegates to plain_language.simplify. Older style and
+rhythm helpers remain available to callers that explicitly opt into them.
 """
 
 import re
 import random
 import statistics
 import hashlib
-import time
 from dataclasses import dataclass
 from typing import Optional, Dict, List, Tuple
 
@@ -915,80 +908,15 @@ def deduplicate_and_diversify_fillers(text: str, mode: str = 'standard') -> str:
 # ── Text Extraction & Typography Normalization ──────────────────────────────
 
 def extract_final_output(text: str) -> str:
-    """Strip internal thinking/reasoning content from model outputs.
-
-    Handles four formats:
-    1. <think>...</think> XML tags (DeepSeek-R1, Qwen3, etc.)
-    2. Explicit section headers (e.g. 'Revised Text:', 'Human Rewrite:', 'Output:')
-    3. Separator lines (---, ===, ***)
-    4. Raw reasoning monologues ('Here's a thinking process:', '1. Analyze User Input:', etc.)
-    """
+    """Remove only explicit model wrappers. Preserve citations and first-person prose."""
     if not text:
-        return text
-
-    # ── Layer 1: Strip <think>...</think> XML blocks ──────────────────────────
-    text = re.sub(r'<think>.*?</think>', '', text, flags=re.IGNORECASE | re.DOTALL)
-    text = re.sub(r'</?think>', '', text, flags=re.IGNORECASE)
-    text = text.strip()
-    if not text:
-        return text
-
-    # ── Layer 2: Explicit output section markers ─────────────────────────────
-    _OUTPUT_MARKER_RE = re.compile(
-        r'(?:^|\n)(?:Output|Final Output|Rewritten Text|Revised Text|Human Rewrite|Humanized Text|Polished Text|Final Text):\s*',
-        re.IGNORECASE
-    )
-    markers = list(_OUTPUT_MARKER_RE.finditer(text))
-    if markers:
-        res = text[markers[-1].end():].strip()
-        if len(res) > 10:
-            return res
-
-    # ── Layer 3: Strip via separator line (---, ===, ***) ─────────────────────
-    _SEPARATOR_RE = re.compile(
-        r'(?:^|\n)(?:-{3,}|={3,}|\*{3,}|_{3,})\s*(?:\n|$)'
-    )
-    sep_matches = list(_SEPARATOR_RE.finditer(text))
-    if sep_matches:
-        after_sep = text[sep_matches[-1].end():].strip()
-        if len(after_sep) > 10:
-            return after_sep
-
-    # ── Layer 4: Detect raw reasoning monologue ──────────────────────────────
-    _REASONING_OPENER_RE = re.compile(
-        r'^(?:here\'s\s+(?:a\s+)?thinking|here\s+is\s+(?:a\s+)?thinking|thinking\s+process|'
-        r'1\.\s+|step\s+\d|deconstruct|analysis:|let\'s\s+analyze|first,\s+i|i\s+need\s+to|i\'ll|my\s+approach)',
-        re.IGNORECASE
-    )
-    if _REASONING_OPENER_RE.search(text.strip()):
-        # Try to find explicit result/draft block
-        result_matches = re.findall(r'(?:Result|Final\s+(?:Draft|Rewrite|Text)|Draft\s+\d+|Human\s+rewrite):\s*["\']?([^\n"\']{15,})["\']?', text, flags=re.IGNORECASE)
-        if result_matches:
-            extracted_res = " ".join(result_matches).strip()
-            if len(extracted_res.split()) >= 8:
-                return extracted_res
-
-        blocks = [b.strip() for b in text.split('\n\n') if b.strip()]
-        non_reasoning_blocks = []
-        _STEP_BLOCK_RE = re.compile(
-            r'^(?:\d+\.|\*|-|Step\s+\d|Issues|Draft|Analyze|Word count|Perplexity|Burstiness|Constraint|Let\'s|Original:)',
-            re.IGNORECASE
-        )
-        for block in blocks:
-            if not (_REASONING_OPENER_RE.search(block) or _STEP_BLOCK_RE.search(block)):
-                # If block doesn't look like bulleted reasoning or constraint check
-                if not re.search(r'(?:target|constraint|burstiness|perplexity|word count|\bS\d+:)', block, re.IGNORECASE):
-                    non_reasoning_blocks.append(block)
-        if non_reasoning_blocks:
-            text = '\n\n'.join(non_reasoning_blocks)
-
-    # ── Layer 5: Clean inline self-check annotations (e.g. '(15)', '-> *Check.*') ────
-    # Strip arrow comments like '-> *Short #1, after >20 word sentence. Check.*'
-    text = re.sub(r'\s*->\s*(?:\*.*?\*|.*)$', '', text, flags=re.MULTILINE)
-    # Strip trailing word count numbers in parens like '(15)' or '(22)'
-    text = re.sub(r'\s*\(\d+\)\s*(?=\n|$|\.)', '', text)
-
-    return text.strip()
+        return ""
+    text = re.sub(r'<think>.*?(?:</think>|\Z)', '', text, flags=re.I | re.S).strip()
+    return re.sub(
+        r"^(?:here(?: is|’s|'s) (?:the |your )?)?(?:final output|rewritten text|revised text|"
+        r"human rewrite|humanized text|polished text|final text|output):\s*",
+        "", text, flags=re.I,
+    ).strip()
 
 
 def strip_preamble(text: str) -> str:
@@ -1896,97 +1824,18 @@ def humanize(
     mode: str = "standard",
     preserve_markdown: bool = False,
 ) -> str:
-    """
-    Main entry point for advanced humanization engine.
-
-    Args:
-        text: LLM-rewritten text
-        intensity: 0.0 = subtle polish, 1.0 = deep humanization
-        original_text: Optional original input text for paragraph parity
-        mode: Rewrite mode ("standard", "fluency", "natural", "academic", "creative", etc.)
-
-    Returns:
-        High-quality, naturally humanized text with clean typography and zero AI tells.
-    """
-    if not text or len(text) < 10:
+    """Apply conservative plain-language edits without inventing new content."""
+    if not text or not text.strip():
         return text
+    from plain_language import simplify
 
-    # Step 0: Extraction and typography normalization
-    text = extract_final_output(text)
-    text = strip_preamble(text)
-    text = strip_outer_quotes(text)
-    text = strip_formatting_artifacts(text, preserve_markdown=preserve_markdown)
+    def edit(chunk: str) -> str:
+        return simplify(chunk, mode, intensity)
 
-    # Step 1: Resolve mode profile & deterministic PRNG
-    mode_key = str(mode).lower() if mode else "standard"
-    profile = MODE_PROFILES.get(mode_key, DEFAULT_PROFILE)
-
-    seed_val = int(hashlib.md5((original_text or text).encode('utf-8')).hexdigest()[:8], 16)
-    rng = random.Random(seed_val)
-
-    # Step 2: Multi-paragraph processing
-    orig_paras = [p.strip() for p in (original_text or text).strip().split('\n\n') if p.strip()]
-    text_paras = [p.strip() for p in text.strip().split('\n\n') if p.strip()]
-
-    if len(orig_paras) > 1 and len(text_paras) > 1 and len(orig_paras) == len(text_paras):
-        processed_paras = []
-        for para in text_paras:
-            p_text = apply_context_aware_contractions(para, profile, rng)
-            p_text = adjust_lexical_sophistication(p_text, profile, rng)
-            processed_paras.append(p_text)
-        text = "\n\n".join(processed_paras)
-    else:
-        text = apply_context_aware_contractions(text, profile, rng)
-        text = adjust_lexical_sophistication(text, profile, rng)
-
-    # Step 3: Strip formulaic summary patterns, rhetorical scaffolding, participial tails & hedges
-    text = strip_formulaic_patterns_and_summaries(text)
-    text = strip_rhetorical_scaffolding(text)
-    text = break_participial_tails(text)
-    text = strip_hedge_words(text)
-    text = strip_transition_fingerprints(text)
-    text = strip_rlhf_voice(text)
-    text = deduplicate_and_diversify_fillers(text, mode_key)
-
-    # Step 3.5: Word complexity normalization (reduce mean word length)
-    text = normalize_word_complexity(text)
-
-    # Step 3.6: Generic vocabulary replacement
-    text = simplify_generic_vocabulary(text, rng)
-
-    # Step 3.7: Split overly bloated run-on sentences while preserving human variance
-    text = enforce_short_sentences_aggressive(text, max_words=28)
-
-    # Step 3.8: Fix any dangling dependent clause sentence fragments
-    text = fix_sentence_fragments(text)
-
-    # Step 3.9: Pronoun subject injection (break noun-subject pattern)
-    text = inject_pronoun_subjects(text, rng)
-
-    # Step 3.10: Disrupt metronomic uniformity
-    text = disrupt_sentence_rhythm(text, short_threshold=8)
-
-    # Step 3.11: Boost function word ratio with natural connective phrasing
-    text = boost_function_words(text)
-
-    # Step 3.12: Final fragment safety check
-    text = fix_sentence_fragments(text)
-
-    # Step 4: Apply paragraph parity
-    text = apply_paragraph_intelligence(text, original_text, rng)
-
-    # Step 5: Final punctuation and capitalization cleanup
-    text = clean_erroneous_punctuation(text)
-
-    # Step 5.5: Grammar repair pass — fix all grammar breakage from regex surgery
-    text = grammar_repair(text)
-
-    # Proper Noun and sentence capitalization cleanup
-    text = re.sub(r'([.!?]\s+)([a-z])', lambda m: m.group(1) + m.group(2).upper(), text)
-    text = re.sub(r'  +', ' ', text)
-
-    final_text = text.strip()
-    return final_text if final_text else (original_text or text)
+    if preserve_markdown:
+        from markdown_handler import humanize_markdown_document
+        return humanize_markdown_document(text, edit)
+    return edit(text)
 
 
 def grammar_repair(text: str) -> str:

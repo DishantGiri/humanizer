@@ -273,7 +273,8 @@ def _humanize_prose_chunk(prose: str, humanize_fn: Callable[[str], str]) -> str:
     if not rewritten or not rewritten.strip():
         return prose
     cleaned = _strip_accidental_wrappers(rewritten)
-    if not cleaned:
+    tokens = re.findall(r"MDTOK\d+X", cleaned, re.I)
+    if not cleaned or [t.upper() for t in tokens] != re.findall(r"MDTOK\d+X", protected):
         return prose
     return restore_inline_markdown(cleaned, placeholders)
 

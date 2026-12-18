@@ -1,0 +1,125 @@
+"""Local consistency checks and readability ranking. These cannot verify facts."""
+
+import re
+from collections import Counter
+
+from analyzer import calculate_grammar_score
+from plain_language import LITERAL, WORDY, sentences
+
+_NUMBER = re.compile(
+    r"[+$£€−-]*\d+(?:[.,:/-]\d+)*(?:%|°[CF]|[a-zA-Z]+|\s+(?:ms|km|kg|mg|ml|cm|mm|"
+    r"mph|GB|MB|TB|seconds?|minutes?|hours?|days?|weeks?|months?|years?|million|billion|trillion)\b)?"
+)
+_NEGATIVE = re.compile(r"\b(?:cannot|not|never|no|without|neither|nor|nothing|nobody|none)\b|n['’]t\b", re.I)
+_QUANTITY = re.compile(r"\b(?:zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+                       r"hundred|thousand|million|billion|trillion|half|double|triple)\b")
+_DIRECTION = re.compile(r"\b(?:increas\w*|rose|risen|rises?|grew|grown|higher|more than|above|"
+                        r"decreas\w*|fell|fallen|falls?|lower|less than|below)\b")
+_DOWN = re.compile(r"decreas\w*|fell|fallen|falls?|lower|less than|below")
+_QUALIFIER = re.compile(
+    r"\b(?:may|might|could|must|should|perhaps|possibly|probably|likely|unlikely|"
+    r"often|sometimes|usually|always|rarely|only|at least|at most|up to|unless|if)\b"
+)
+_DATE = re.compile(
+    r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December|"
+    r"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b"
+)
+_META = re.compile(
+    r"(^|\n)(?:sure[!,]|as an ai\b|here(?:'s| is) (?:your|the) (?:rewrit|revis)|"
+    r"analysis:|word count:|<[/]?(?:source|draft|think)>|\x60{3})", re.I
+)
+_STOP = set("the a an and or but as of for on at from that with this in to by are is was were has have had "
+            "can will it its they their our you your we i be been being".split())
+
+
+def _content(text: str) -> set[str]:
+    return set(re.findall(r"[^\W\d_]+", text.casefold())) - _STOP
+
+
+def _qualifiers(text: str) -> list[str]:
+    text = text.lower().replace("in the event that", "if")
+    return _QUALIFIER.findall(re.sub(r"n['’]t\b", " not", text))
+
+
+def _directions(text: str) -> set[bool]:
+    return {bool(_DOWN.fullmatch(word)) for word in _DIRECTION.findall(text.lower())}
+
+
+def _names(text: str) -> set[str]:
+    """Acronyms, mixed-case brands and capitalized words inside sentences."""
+    return {
+        m[0] for m in re.finditer(r"\b[A-Z][a-zA-Z]+\b", text)
+        if m[0].isupper() or not m[0].istitle()
+        or (m.start() > 0 and text[:m.start()].rstrip(" \t")[-1:] not in ".?!\n:>\"“")
+    }
+
+
+def consistency_issue(source: str, candidate: str) -> str | None:
+    """Return the first sign of a risky rewrite, with no text from the document."""
+    if not candidate.strip():
+        return "Empty rewrite."
+    if candidate == source:
+        return None
+    if _META.search(candidate) and not _META.search(source):
+        return "Unexpected model commentary."
+    if LITERAL.findall(source) != LITERAL.findall(candidate):
+        return "A quotation, citation, link or code span changed."
+    if (_NUMBER.findall(source) != _NUMBER.findall(candidate)
+            or _QUANTITY.findall(source.lower()) != _QUANTITY.findall(candidate.lower())
+            or _DATE.findall(source) != _DATE.findall(candidate)):
+        return "A number, unit or date changed."
+    before, after = _directions(source), _directions(candidate)
+    if before and after and before != after:
+        return "A comparison may have been reversed."
+    if len(_NEGATIVE.findall(source)) != len(_NEGATIVE.findall(candidate)):
+        return "A negative statement may have changed."
+    if _qualifiers(source) != _qualifiers(candidate):
+        return "A condition or degree of certainty changed."
+    if source.count("?") != candidate.count("?") or (source.endswith("?") and not candidate.endswith("?")):
+        return "A question changed."
+    if source.endswith((".", "!")) and not candidate.endswith((".", "!", '"', "”", ")", "]")):
+        return "The rewrite may be incomplete."
+    if source.count("**") != candidate.count("**") or source.count("](") != candidate.count("]("):
+        return "Inline formatting changed."
+    for a, b in ((source, candidate), (candidate, source)):
+        if not _names(a).issubset(set(re.findall(r"\b\w+\b", b))):
+            return "A name or acronym may have changed."
+    # A name at the very start of a sentence is hard to distinguish from
+    # an ordinary capitalized word. Catch direct subject substitutions.
+    for a, b in zip(sentences(source), sentences(candidate)):
+        left, right = a.split(), b.split()
+        if (len(left) >= 3 and left[1:3] == right[1:3] and left[0] != right[0]
+                and left[0].istitle() and right[0].istitle()):
+            return "The subject may have changed."
+    return None
+
+
+def candidate_issue(source: str, candidate: str) -> str | None:
+    issue = consistency_issue(source, candidate)
+    if issue or source == candidate:
+        return issue
+    before, after = len(source.split()), len(candidate.split())
+    if after < 0.50 * before or after > max(before + 4, before * 1.35):
+        return "Large change in length."
+    original, revision = _content(source), _content(candidate)
+    if len(original & revision) < max(len(original), len(revision)) * 0.22:
+        return "Too little shared vocabulary."
+    for a, b in ((source, revision), (candidate, original)):
+        for sentence in sentences(a):
+            words = _content(sentence)
+            if len(words) >= 2 and not words & b:
+                return "A sentence may have been lost or added."
+    counts = Counter(sentences(source))
+    if any(n > max(1, counts[s]) for s, n in Counter(sentences(candidate)).items()):
+        return "Repeated sentence."
+    return None
+
+
+def reading_cost(text: str, simple: bool) -> float:
+    """Lower is better. Don't reward fragments or padding to hit a target length."""
+    _, errors = calculate_grammar_score(text)
+    lengths = [len(s.split()) for s in sentences(text)]
+    limit = 20 if simple else 26
+    crowded = sum(max(0, n - limit) for n in lengths)
+    long_words = len(re.findall(r"\b[a-zA-Z]{10,}\b", text))
+    return 8 * errors + 2 * len(WORDY.findall(text)) + crowded * 0.35 + long_words * 0.35

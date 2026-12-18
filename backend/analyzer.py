@@ -7,6 +7,7 @@ import re
 import math
 from collections import Counter
 from dataclasses import dataclass, asdict
+from functools import lru_cache
 
 import textstat
 
@@ -201,17 +202,30 @@ def _count_syllables_fallback(word: str) -> int:
     return max(1, len(groups))
 
 
+@lru_cache(maxsize=1)
+def _has_pronunciations() -> bool:
+    """Avoid triggering a dictionary download on each rewrite in offline deployments."""
+    try:
+        import nltk
+        nltk.data.find("corpora/cmudict")
+        return True
+    except (ImportError, LookupError, OSError):
+        return False
+
+
 def _flesch_reading_ease_safe(text: str, words: list[str], sentence_count: int) -> float:
     """Compute Flesch Reading Ease via textstat with an offline fallback."""
-    try:
-        return float(textstat.flesch_reading_ease(text))
-    except Exception:
-        if not words:
-            return 0.0
-        total_syllables = sum(_count_syllables_fallback(w) for w in words)
-        asl = len(words) / max(1, sentence_count)
-        asw = total_syllables / max(1, len(words))
-        return 206.835 - 1.015 * asl - 84.6 * asw
+    if _has_pronunciations():
+        try:
+            return float(textstat.flesch_reading_ease(text))
+        except (LookupError, OSError, ValueError):
+            pass
+    if not words:
+        return 0.0
+    total_syllables = sum(_count_syllables_fallback(w) for w in words)
+    asl = len(words) / max(1, sentence_count)
+    asw = total_syllables / len(words)
+    return 206.835 - 1.015 * asl - 84.6 * asw
 
 
 def analyze(text: str) -> TextStats:
