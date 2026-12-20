@@ -60,7 +60,8 @@ import {
 import { getAvatarInitial } from '@/lib/utils';
 import {
   rewriteTextStream, analyzeText, runAICheck, rewriteSentence, analyzePair,
-  type Preferences, type TextStats, type AICheckReport,
+  checkDetectors, retryHumanizeUntilPass,
+  type Preferences, type TextStats, type AICheckReport, type DetectorCheckReport,
   parseUploadedFile,
   getCurrentUser,
   getUserFromToken,
@@ -95,6 +96,8 @@ const AdminView = dynamic(() => import('@/components/AdminView'), {
 });
 const AuthModal = dynamic(() => import('@/components/AuthModal'));
 const DiffView = dynamic(() => import('@/components/DiffView'));
+import { HighlightedOutputText } from '@/components/DiffView';
+import DetectorCheckPanel from '@/components/DetectorCheckPanel';
 
 function DashboardSkeleton({ sidebarCollapsed = false }: { sidebarCollapsed?: boolean }) {
   return (
@@ -149,7 +152,11 @@ export default function DashboardPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeMenu, setActiveMenu] = useState('humanizer');
   const [copied, setCopied] = useState(false);
+  const [highlightChanges, setHighlightChanges] = useState(true);
   const [syncingAnalysis, setSyncingAnalysis] = useState(false);
+  const [checkingDetectors, setCheckingDetectors] = useState(false);
+  const [retryingHumanize, setRetryingHumanize] = useState(false);
+  const [detectorStatusMsg, setDetectorStatusMsg] = useState<string | null>(null);
   const outputText = result?.rewritten_text ?? result?.rewritten ?? '';
 
   // File upload & Markdown WYSIWYG state
@@ -188,7 +195,7 @@ export default function DashboardPage() {
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+  return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
   // Prevent body scroll when mobile menu is open
@@ -198,7 +205,7 @@ export default function DashboardPage() {
     } else {
       document.body.style.overflow = '';
     }
-    return () => { document.body.style.overflow = ''; };
+  return () => { document.body.style.overflow = ''; };
   }, [mobileMenuOpen]);
 
 
@@ -781,6 +788,107 @@ export default function DashboardPage() {
     setMobileMenuOpen(false);
   };
 
+  const handleRunLiveDetectorCheck = useCallback(async () => {
+    if (!outputText.trim()) return;
+    setCheckingDetectors(true);
+    setDetectorStatusMsg(null);
+    try {
+      const report = await checkDetectors(outputText, true);
+      setResult((prev) => (prev ? { ...prev, detector_checks: report } : prev));
+      const extCount = report.external_executed_count;
+      setDetectorStatusMsg(
+        extCount > 0
+          ? `Checked ${report.executed_count} detector(s) including ${extCount} live API(s).`
+          : 'Checked CloakWriter Signals. External APIs had no active credits/keys.',
+      );
+    } catch (err) {
+      setDetectorStatusMsg(err instanceof Error ? err.message : 'Detector check failed.');
+    } finally {
+      setCheckingDetectors(false);
+    }
+  }, [outputText]);
+
+  const handleRetryHumanize = useCallback(async () => {
+    if (!result || !outputText.trim()) return;
+    setRetryingHumanize(true);
+    setDetectorStatusMsg(null);
+    try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+      const retryRes = await retryHumanizeUntilPass(
+        {
+          original_text: result.original_text ?? inputText,
+          current_text: outputText,
+          mode,
+          level,
+          max_attempts: 2,
+          include_external: true,
+          preserve_markdown: result.is_markdown ?? false,
+          keywords: preferences.keywords ?? [],
+        },
+        token,
+      );
+      setResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              rewritten: retryRes.rewritten_text,
+              rewritten_text: retryRes.rewritten_text,
+              detector_checks: retryRes.detector_checks,
+              ...(retryRes.analysis ? { analysis: retryRes.analysis } : {}),
+              ...(retryRes.original_stats ? { original_stats: retryRes.original_stats } : {}),
+              ...(retryRes.rewritten_stats ? { rewritten_stats: retryRes.rewritten_stats } : {}),
+              ...(retryRes.changes ? { changes: retryRes.changes } : {}),
+              ...(retryRes.reading_time ? { reading_time: retryRes.reading_time } : {}),
+              ...(retryRes.word_diff ? { word_diff: retryRes.word_diff } : {}),
+              ...(retryRes.similarity_metrics ? { similarity_metrics: retryRes.similarity_metrics } : {}),
+              ...(retryRes.ai_check ? { ai_check: retryRes.ai_check } : {}),
+              ...(retryRes.sentence_changes ? { sentence_changes: retryRes.sentence_changes } : {}),
+              ...(retryRes.paragraph_changes ? { paragraph_changes: retryRes.paragraph_changes } : {}),
+              ...(typeof retryRes.meaning_preserved === 'boolean' ? { meaning_preserved: retryRes.meaning_preserved } : {}),
+            }
+          : prev,
+      );
+      setDetectorStatusMsg(
+        retryRes.passed
+          ? `Passed executed checks after ${retryRes.attempts} retry pass(es).`
+          : retryRes.improved
+            ? `Improved score after ${retryRes.attempts} retry pass(es) (factual checks kept intact).`
+            : `Tried ${retryRes.attempts} retry pass(es); kept the safest lowest-signal draft.`,
+      );
+    } catch (err) {
+      setDetectorStatusMsg(err instanceof Error ? err.message : 'Retry humanization failed.');
+    } finally {
+      setRetryingHumanize(false);
+    }
+  }, [result, outputText, inputText, mode, level, preferences.keywords]);
+
+  const activeDetectorReport: DetectorCheckReport | null = result?.detector_checks ?? (result?.ai_check
+    ? {
+        checked_at: new Date().toISOString(),
+        overall_ai_percent: Math.round((100 * (result.ai_check.overall_score ?? 0)) / Math.max(1, result.ai_check.max_score ?? 27) * 10) / 10,
+        overall_human_percent: Math.max(0, Math.round((100 - (100 * (result.ai_check.overall_score ?? 0)) / Math.max(1, result.ai_check.max_score ?? 27)) * 10) / 10),
+        overall_status: result.ai_check.verdict === 'Human' ? 'pass' : result.ai_check.verdict?.includes('Mixed') ? 'mixed' : 'fail',
+        all_passed: result.ai_check.verdict === 'Human',
+        summary_label:
+          result.ai_check.verdict === 'Human'
+            ? 'The content appears to be human-written (internal check).'
+            : 'Mixed or AI-like signals detected. Review wording or retry humanizing.',
+        executed_count: 1,
+        external_executed_count: 0,
+        detectors: [
+          {
+            id: 'cloakwriter_signals',
+            name: 'CloakWriter Signals',
+            source: 'internal',
+            status: result.ai_check.verdict === 'Human' ? 'pass' : result.ai_check.verdict?.includes('Mixed') ? 'mixed' : 'fail',
+            ai_percent: Math.round((100 * (result.ai_check.overall_score ?? 0)) / Math.max(1, result.ai_check.max_score ?? 27) * 10) / 10,
+            human_percent: null,
+            reason: `Signals A–I score: ${result.ai_check.overall_score}/${result.ai_check.max_score}`,
+          },
+        ],
+      }
+    : null);
+
   return (
     <div suppressHydrationWarning className={`dashboard-layout ${sidebarCollapsed ? 'dashboard-layout--collapsed' : ''}`}>
       <DynamicSeo pageSlug="dashboard" />
@@ -1239,7 +1347,7 @@ export default function DashboardPage() {
                       {(() => {
                         const inputWords = countProseWords(inputText, inputIsMarkdown);
                         const isUnderMin = !checking && inputWords > 0 && inputWords < 40;
-                        return (
+  return (
                           <span
                             className={`chip ${isUnderMin ? 'chip--warning' : ''}`}
                             style={isUnderMin ? { color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.4)' } : undefined}
@@ -1317,6 +1425,27 @@ export default function DashboardPage() {
                         </div>
                       </span>
                       <div className="card-header-actions" style={{ flexWrap: 'wrap' }}>
+                        {result?.word_diff && result.word_diff.some((w) => w.type === 'insert') && (
+                          <button
+                            type="button"
+                            className={`md-view-toggle__btn ${highlightChanges ? 'md-view-toggle__btn--active' : ''}`}
+                            onClick={() => setHighlightChanges((prev) => !prev)}
+                            title={highlightChanges ? 'Hide green change highlights' : 'Highlight changed text in green'}
+                            aria-pressed={highlightChanges}
+                          >
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: '50%',
+                                background: '#10b981',
+                                display: 'inline-block',
+                              }}
+                            />
+                            <span>{highlightChanges ? 'Changes Highlighted' : 'Highlight Changes'}</span>
+                          </button>
+                        )}
                         {outputIsMarkdown && (
                           <div className="md-view-toggle" role="group" aria-label="Output view mode">
                             <button
@@ -1385,6 +1514,17 @@ export default function DashboardPage() {
                     <div className="output-text-content">
                       {outputIsMarkdown && outputViewMode === 'wysiwyg' ? (
                         <MarkdownRenderer content={outputText} />
+                      ) : highlightChanges && result?.word_diff?.length ? (
+                        <HighlightedOutputText
+                          text={outputText}
+                          wordDiff={result.word_diff}
+                          style={{
+                            fontFamily: 'var(--font-body, "Inter", sans-serif)',
+                            fontSize: '0.95rem',
+                            lineHeight: '1.7',
+                            color: 'var(--text-primary, #F8FAFC)',
+                          }}
+                        />
                       ) : (
                         <div
                           style={{
@@ -1447,6 +1587,17 @@ export default function DashboardPage() {
                         onApplySentenceAlternative={handleApplySentenceAlternative}
                       />
                     </div>
+
+                    {activeDetectorReport && (
+                      <DetectorCheckPanel
+                        report={activeDetectorReport}
+                        checking={checkingDetectors}
+                        retrying={retryingHumanize}
+                        statusMessage={detectorStatusMsg}
+                        onRunLiveCheck={handleRunLiveDetectorCheck}
+                        onRetryHumanize={handleRetryHumanize}
+                      />
+                    )}
                   </div>
                 )}
 

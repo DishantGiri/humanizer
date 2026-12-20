@@ -123,7 +123,174 @@
 }
 .review-alt-option:hover { border-color: var(--accent-blue); }
 .review-alt-error { font-size: .8rem; color: var(--accent-amber); margin: 0; }
+.detector-panel {
+  display: grid;
+  grid-template-columns: minmax(210px, 270px) minmax(0, 1fr);
+  gap: 20px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.25);
+  align-items: center;
+}
+[data-theme="light"] .detector-panel {
+  background: rgba(241, 245, 249, 0.8);
+}
+.detector-panel__gauge-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+.detector-gauge {
+  position: relative;
+  width: 156px;
+  height: 88px;
+}
+.detector-gauge__svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.detector-gauge__value {
+  position: absolute;
+  inset: auto 0 6px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+}
+.detector-gauge__pct {
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.detector-gauge__label {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-top: 2px;
+}
+.detector-panel__verdict {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+.detector-panel__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.det-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.det-retry-btn:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.24);
+}
+.det-retry-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.detector-panel__note {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
+.detector-panel__grid-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.detector-panel__heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.detector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.detector-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  font-size: 0.78rem;
+}
+.detector-item--unconfigured, .detector-item--error {
+  opacity: 0.72;
+}
+.detector-item__name {
+  color: var(--text-primary);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.detector-item__right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.detector-item__pct {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.det-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+.det-status--pass { color: #10b981; background: rgba(16, 185, 129, 0.16); }
+.det-status--mixed { color: #f59e0b; background: rgba(245, 158, 11, 0.16); }
+.det-status--fail { color: #f43f5e; background: rgba(244, 63, 94, 0.16); }
+.det-status--unconfigured, .det-status--error {
+  color: var(--text-tertiary);
+  background: rgba(148, 163, 184, 0.14);
+}
+.detector-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.73rem;
+}
+.detector-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 @media(max-width: 760px) {
+  .detector-panel { grid-template-columns: 1fr; }
   .review-change-card__grid { grid-template-columns: 1fr; }
   .writing-tools button { padding: 8px; font-size: .78rem; }
   .preference-grid, .voice-facts { grid-template-columns: repeat(2, minmax(0,1fr)); }

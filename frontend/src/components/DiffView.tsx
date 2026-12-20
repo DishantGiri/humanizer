@@ -19,6 +19,147 @@ import {
 import type { DiffWord, SentenceChange, ParagraphChange } from '@/lib/api';
 import { countProseWords } from '@/lib/markdown';
 
+/**
+ * Align the backend wordDiff token stream (equal/insert) onto the actual rewritten
+ * string so paragraph breaks, line breaks, and spacing stay verbatim while changed
+ * phrases are highlighted in green.
+ */
+export function HighlightedOutputText({
+  text,
+  wordDiff,
+  className,
+  style,
+}: {
+  text: string;
+  wordDiff: DiffWord[];
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  if (!text || !wordDiff.length) {
+    return (
+      <div className={className} style={{ whiteSpace: 'pre-wrap', ...style }}>
+        {text}
+      </div>
+    );
+  }
+
+  const rewTokens = wordDiff.filter((d) => d.type !== 'delete');
+  const pieces = text.split(/(\s+)/);
+  const segments: Array<{ type: 'equal' | 'insert'; text: string }> = [];
+  let tokIdx = 0;
+
+  for (const piece of pieces) {
+    if (!piece) continue;
+    if (/^\s+$/.test(piece)) {
+      const hasNewline = piece.includes('\n');
+      const last = segments[segments.length - 1];
+      if (last && !hasNewline) {
+        // Keep consecutive inserted words merged in one clean green pill unless crossing a line break
+        const nextWordIdx = tokIdx;
+        const nextIsSame = nextWordIdx < rewTokens.length && rewTokens[nextWordIdx].type === last.type;
+        if (nextIsSame) {
+          last.text += piece;
+          continue;
+        }
+      }
+      segments.push({ type: 'equal', text: piece });
+      continue;
+    }
+
+    const tokenType: 'equal' | 'insert' =
+      tokIdx < rewTokens.length && rewTokens[tokIdx].value.toLowerCase() === piece.toLowerCase()
+        ? (rewTokens[tokIdx++].type === 'insert' ? 'insert' : 'equal')
+        : tokIdx < rewTokens.length
+          ? (rewTokens[tokIdx++].type === 'insert' ? 'insert' : 'equal')
+          : 'equal';
+
+    const last = segments[segments.length - 1];
+    if (last && last.type === tokenType && !last.text.includes('\n')) {
+      last.text += piece;
+    } else {
+      segments.push({ type: tokenType, text: piece });
+    }
+  }
+
+  return (
+    <div className={className} style={{ whiteSpace: 'pre-wrap', ...style }}>
+      {segments.map((seg, idx) =>
+        seg.type === 'insert' ? (
+          <span key={idx} className="diff-word--insert">
+            {seg.text}
+          </span>
+        ) : (
+          <React.Fragment key={idx}>{seg.text}</React.Fragment>
+        )
+      )}
+    </div>
+  );
+}
+
+function renderInlineComparison(original: string, rewritten: string): React.ReactNode {
+  if (!rewritten) return '—';
+  if (!original || original === rewritten) return rewritten;
+
+  const origWords = original.trim().split(/\s+/);
+  const rewWords = rewritten.trim().split(/\s+/);
+  const m = origWords.length;
+  const n = rewWords.length;
+
+  // Guard against overly large cards
+  if (m * n > 40000) return <span className="diff-word--insert">{rewritten}</span>;
+
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      if (origWords[i - 1].toLowerCase() === rewWords[j - 1].toLowerCase()) {
+        dp[i][j] = dp[i - 1][j - 1] + 1;
+      } else {
+        dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+      }
+    }
+  }
+
+  const tags: Array<'equal' | 'insert'> = new Array(n).fill('insert');
+  let i = m;
+  let j = n;
+  while (i > 0 && j > 0) {
+    if (origWords[i - 1].toLowerCase() === rewWords[j - 1].toLowerCase()) {
+      tags[j - 1] = 'equal';
+      i--;
+      j--;
+    } else if (dp[i - 1][j] >= dp[i][j - 1]) {
+      i--;
+    } else {
+      j--;
+    }
+  }
+
+  const groups: Array<{ type: 'equal' | 'insert'; words: string[] }> = [];
+  for (let k = 0; k < n; k++) {
+    const t = tags[k];
+    const last = groups[groups.length - 1];
+    if (last && last.type === t) {
+      last.words.push(rewWords[k]);
+    } else {
+      groups.push({ type: t, words: [rewWords[k]] });
+    }
+  }
+
+  return groups.map((g, idx) =>
+    g.type === 'insert' ? (
+      <React.Fragment key={idx}>
+        <span className="diff-word--insert">{g.words.join(' ')}</span>
+        {idx < groups.length - 1 ? ' ' : ''}
+      </React.Fragment>
+    ) : (
+      <React.Fragment key={idx}>
+        {g.words.join(' ')}
+        {idx < groups.length - 1 ? ' ' : ''}
+      </React.Fragment>
+    )
+  );
+}
+
 interface DiffViewProps {
   wordDiff: DiffWord[];
   original: string;
@@ -201,9 +342,13 @@ export default function DiffView({
                   </button>
                 </div>
                 <div className="diff-column__body">
-                  {rewritten.split('\n\n').map((para, idx) => (
-                    <p key={idx} className="diff-paragraph">{para}</p>
-                  ))}
+                  {wordDiff.length > 0 ? (
+                    <HighlightedOutputText text={rewritten} wordDiff={wordDiff} className="diff-paragraph" />
+                  ) : (
+                    rewritten.split('\n\n').map((para, idx) => (
+                      <p key={idx} className="diff-paragraph">{para}</p>
+                    ))
+                  )}
                 </div>
               </div>
             </div>
@@ -302,7 +447,9 @@ export default function DiffView({
                       </div>
                       <div>
                         <div className="review-change-label">Rewritten</div>
-                        <p className="review-change-text review-change-text--new">{item.rewritten || '—'}</p>
+                        <p className="review-change-text review-change-text--new">
+                          {renderInlineComparison(item.original, item.rewritten)}
+                        </p>
                       </div>
                     </div>
                     {altErrorByIdx[item.index] && (
@@ -361,7 +508,9 @@ export default function DiffView({
                     </div>
                     <div>
                       <div className="review-change-label">Rewritten</div>
-                      <p className="review-change-text review-change-text--new">{item.rewritten || '—'}</p>
+                      <p className="review-change-text review-change-text--new">
+                        {renderInlineComparison(item.original, item.rewritten)}
+                      </p>
                     </div>
                   </div>
                 </div>

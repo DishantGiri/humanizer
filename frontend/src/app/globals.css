@@ -1263,10 +1263,12 @@ body::before {
 }
 
 .diff-word--insert {
-  background: rgba(52, 211, 153, 0.18);
-  color: var(--accent-emerald);
-  padding: 2px 6px;
+  background: rgba(16, 185, 129, 0.24);
+  color: #6ee7b7;
+  padding: 1px 4px;
   border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
   text-decoration: none;
   font-weight: 500;
 }
@@ -1274,15 +1276,15 @@ body::before {
 .diff-word--delete {
   background: rgba(248, 113, 113, 0.18);
   color: var(--accent-red);
-  padding: 2px 6px;
+  padding: 1px 4px;
   border-radius: 4px;
   text-decoration: line-through;
   opacity: 0.85;
 }
 
 [data-theme="light"] .diff-word--insert {
-  background: rgba(16, 185, 129, 0.15);
-  color: #047857;
+  background: rgba(16, 185, 129, 0.22);
+  color: #065f46;
 }
 
 [data-theme="light"] .diff-word--delete {

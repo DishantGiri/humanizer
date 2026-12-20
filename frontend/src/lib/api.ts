@@ -239,6 +239,7 @@ export interface RewriteResponse {
     has_spacy?: boolean;
   };
   ai_check?: AICheckReport;
+  detector_checks?: DetectorCheckReport;
   word_diff: DiffWord[];
   sentence_changes?: SentenceChange[];
   paragraph_changes?: ParagraphChange[];
@@ -246,6 +247,50 @@ export interface RewriteResponse {
   is_markdown?: boolean;
   output_format?: OutputFormat;
   short_essay_valid?: boolean | null;
+}
+
+export interface DetectorItem {
+  id: string;
+  name: string;
+  source: 'internal' | 'external_api';
+  status: 'pass' | 'mixed' | 'fail' | 'unconfigured' | 'error';
+  ai_percent: number | null;
+  human_percent: number | null;
+  raw_score?: string;
+  verdict?: string | null;
+  reason?: string;
+}
+
+export interface DetectorCheckReport {
+  checked_at: string;
+  overall_ai_percent: number;
+  overall_human_percent: number;
+  overall_status: 'pass' | 'mixed' | 'fail';
+  all_passed: boolean;
+  summary_label: string;
+  executed_count: number;
+  external_executed_count: number;
+  detectors: DetectorItem[];
+}
+
+export interface DetectorRetryResponse {
+  rewritten_text: string;
+  detector_checks: DetectorCheckReport;
+  attempts: number;
+  retried: boolean;
+  improved: boolean;
+  passed: boolean;
+  analysis?: AnalysisEnvelope;
+  original_stats?: TextStats;
+  rewritten_stats?: TextStats;
+  changes?: ChangeStats;
+  reading_time?: ReadingTime;
+  word_diff?: DiffWord[];
+  similarity_metrics?: RewriteResponse['similarity_metrics'];
+  ai_check?: AICheckReport;
+  sentence_changes?: SentenceChange[];
+  paragraph_changes?: ParagraphChange[];
+  meaning_preserved?: boolean;
 }
 
 export interface ApiError {
@@ -1406,6 +1451,49 @@ export async function fetchPublicSeo(pageSlug: string): Promise<PageSeoSettings>
     throw new Error(parseErrorMessage(errorJson, 'Failed to fetch SEO metadata.'));
   }
 
+  return response.json();
+}
+
+export async function checkDetectors(
+  text: string,
+  includeExternal = true,
+): Promise<DetectorCheckReport> {
+  const response = await fetch(`${API_BASE}/api/detector-check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, include_external: includeExternal }),
+  });
+  if (!response.ok) {
+    const errorJson = await response.json().catch(() => null);
+    throw new Error(parseErrorMessage(errorJson, 'Failed to run detector checks.'));
+  }
+  return response.json();
+}
+
+export async function retryHumanizeUntilPass(
+  payload: {
+    original_text: string;
+    current_text: string;
+    mode: RewriteMode;
+    level: RewriteLevel;
+    max_attempts?: number;
+    include_external?: boolean;
+    preserve_markdown?: boolean;
+    keywords?: string[];
+  },
+  token?: string | null,
+): Promise<DetectorRetryResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(`${API_BASE}/api/detector-retry`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const errorJson = await response.json().catch(() => null);
+    throw new Error(parseErrorMessage(errorJson, 'Retry humanization failed.'));
+  }
   return response.json();
 }
 

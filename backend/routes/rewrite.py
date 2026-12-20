@@ -48,6 +48,7 @@ from services.document_processor import (
     get_memory_snapshot,
     update_job,
 )
+from services.detector_checker import run_detector_checks
 from services.humanizer_engine import HybridHumanizerEngine
 from services.model_manager import get_model_manager
 from services.quality_analyzer import build_quality_analysis
@@ -140,6 +141,22 @@ class AICheckRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH, description="The text to analyze for AI forensic signals")
 
 
+class DetectorCheckRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH)
+    include_external: bool = Field(default=True)
+
+
+class DetectorRetryRequest(BaseModel):
+    original_text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH)
+    current_text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH)
+    mode: RewriteMode = Field(default=RewriteMode.NATURAL)
+    level: RewriteLevel = Field(default=RewriteLevel.ULTRA)
+    max_attempts: int = Field(default=2, ge=1, le=2)
+    include_external: bool = Field(default=True)
+    preserve_markdown: Optional[bool] = None
+    keywords: list[str] = Field(default_factory=list, max_length=20)
+
+
 class StatsResponse(BaseModel):
     word_count: int
     character_count: int
@@ -196,6 +213,7 @@ class RewriteResponse(BaseModel):
     similarity_metrics: Optional[dict] = None
     nlp_analysis: Optional[dict] = None
     ai_check: Optional[dict] = None
+    detector_checks: Optional[dict] = None
     word_diff: list[dict]
     sentence_changes: list[dict] = Field(default_factory=list)
     paragraph_changes: list[dict] = Field(default_factory=list)
@@ -433,6 +451,7 @@ def _execute_rewrite_pipeline(
     reading_time = compute_reading_time(rewritten)
     word_diff = compute_word_diff(clean_text, rewritten)
     ai_check_data = qa["ai_check"]
+    detector_checks_data = run_detector_checks(rewritten, include_external=False)
 
     if changed and meaning_preserved and not (cached_output or custom or notes):
         set_cached_rewrite(clean_text, cache_mode, level_val, rewritten)
@@ -492,6 +511,7 @@ def _execute_rewrite_pipeline(
         similarity_metrics=sim_metrics,
         nlp_analysis=nlp_data,
         ai_check=ai_check_data,
+        detector_checks=detector_checks_data,
         word_diff=word_diff,
         sentence_changes=qa["sentence_changes"],
         paragraph_changes=qa["paragraph_changes"],
@@ -561,6 +581,127 @@ async def run_ai_check(request: AICheckRequest):
         raise HTTPException(422, "Enter some text to analyze.")
     report = AICheckEngine.analyze(request.text)
     return report.to_dict()
+
+
+@router.post("/detector-check")
+def detector_check(request: DetectorCheckRequest):
+    """Run honest internal forensic check plus any officially configured external detector APIs."""
+    if not request.text.strip():
+        raise HTTPException(422, "Enter some text to check.")
+    return run_detector_checks(request.text, include_external=request.include_external)
+
+
+@router.post("/detector-retry")
+def detector_retry(
+    request: DetectorRetryRequest,
+    user: Optional[UserResponse] = Depends(get_optional_user_from_token),
+):
+    """
+    Check current output; if any executed check does not pass, run up to max_attempts
+    additional factual-safe humanization passes and keep the lowest AI-signal candidate.
+    """
+    user_id_str = user.id if user else "anonymous"
+    if is_rate_limited(f"detretry:{user_id_str}", limit=12, window_seconds=60):
+        raise HTTPException(429, "Rate limit exceeded for retry checks. Please wait a minute.")
+
+    is_md = (
+        request.preserve_markdown
+        if request.preserve_markdown is not None
+        else has_markdown_syntax(request.original_text)
+    )
+    lang = detect_language(request.original_text)
+
+    best_text = request.current_text
+    best_checks = run_detector_checks(best_text, include_external=request.include_external)
+    if best_checks["all_passed"]:
+        return {
+            "rewritten_text": best_text,
+            "detector_checks": best_checks,
+            "attempts": 0,
+            "retried": False,
+            "improved": False,
+            "passed": True,
+        }
+
+    settings = WritingSettings(keywords=request.keywords)
+    settings._language = lang
+    pipeline = get_standard_pipeline()
+
+    attempts = 0
+    improved = False
+    retry_modes = [request.mode, RewriteMode.NATURAL]
+
+    for attempt_idx in range(request.max_attempts):
+        attempts += 1
+        target_mode = retry_modes[min(attempt_idx, len(retry_modes) - 1)]
+        target_level = RewriteLevel.ULTRA
+        try:
+            candidate = pipeline.process(
+                best_text if attempt_idx == 0 else request.original_text,
+                mode=target_mode,
+                level=target_level,
+                target_lang="en",
+                preserve_markdown=is_md,
+                settings=settings,
+            )
+        except Exception as err:
+            logger.info("Detector retry attempt %d skipped (%s).", attempts, type(err).__name__)
+            break
+
+        if not candidate or candidate.strip() == best_text.strip():
+            continue
+        if consistency_issue(request.original_text, candidate, allow_reorder=True) is not None:
+            continue
+        if settings.changed_keyword(request.original_text, candidate):
+            continue
+
+        cand_checks = run_detector_checks(candidate, include_external=request.include_external)
+        if cand_checks["overall_ai_percent"] < best_checks["overall_ai_percent"] or (
+            cand_checks["all_passed"] and not best_checks["all_passed"]
+        ):
+            best_text = candidate
+            best_checks = cand_checks
+            improved = True
+            if best_checks["all_passed"]:
+                break
+
+    qa = build_quality_analysis(
+        request.original_text,
+        best_text,
+        mode=request.mode,
+        level=request.level,
+        is_markdown=is_md,
+        english=(lang == "en"),
+    )
+    return {
+        "rewritten_text": best_text,
+        "detector_checks": best_checks,
+        "attempts": attempts,
+        "retried": True,
+        "improved": improved,
+        "passed": best_checks["all_passed"],
+        "analysis": {
+            "before": qa["before"],
+            "after": qa["after"],
+            "semantic_similarity": qa["semantic_similarity"],
+            "paraphrasing_depth": qa["paraphrasing_depth"],
+            "factual_preservation": qa["factual_preservation"],
+            "content_type": qa["content_type"],
+            "changed_sentences": qa["changed_sentences"],
+            "preserved_entities": qa["preserved_entities"],
+            "warnings": qa["warnings"],
+        },
+        "original_stats": qa["before"],
+        "rewritten_stats": qa["after"],
+        "changes": count_changes(request.original_text, best_text),
+        "reading_time": compute_reading_time(best_text),
+        "word_diff": compute_word_diff(request.original_text, best_text),
+        "similarity_metrics": qa["similarity_metrics"],
+        "ai_check": qa["ai_check"],
+        "sentence_changes": qa["sentence_changes"],
+        "paragraph_changes": qa["paragraph_changes"],
+        "meaning_preserved": qa["meaning_preserved"],
+    }
 
 
 @router.post("/parse-file", response_model=FileParseResponse)
