@@ -20,11 +20,15 @@ ENV FASTEMBED_CACHE_PATH=/app/.embeddings
 COPY similarity.py .
 RUN python similarity.py
 
+# Pre-download NLTK corpora (WordNet, OMW, punkt_tab, cmudict) into /app/nltk_data
+ENV NLTK_DATA=/app/nltk_data
+RUN python -m nltk.downloader -d /app/nltk_data wordnet omw-1.4 punkt_tab cmudict
+
 # Copy application files
 COPY . .
 
 # Create non-root user for container security
-RUN useradd -m appuser && chown -R appuser:appuser /app
+RUN useradd -m appuser && chown -R appuser:appuser /app && chmod -R go-w /app/nltk_data
 USER appuser
 
 EXPOSE 8000
