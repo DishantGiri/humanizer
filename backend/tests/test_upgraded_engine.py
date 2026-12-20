@@ -308,6 +308,7 @@ def test_cloakwriter_prompts_24_combinations_and_temperatures():
 
 def test_cloakwriter_v3_72_combinations_and_short_essay_format(client):
     from prompts.cloakwriter_prompts import (
+        ACADEMIC_SYSTEM_PROMPT,
         EDITORIAL,
         SHORT_ESSAY as CW_SHORT_ESSAY,
         SOCIAL,
@@ -315,6 +316,7 @@ def test_cloakwriter_v3_72_combinations_and_short_essay_format(client):
         build_system_prompt,
         matches_short_essay,
     )
+    from prompts import build_rewrite_prompt
 
     seen = set()
     for mode in ("standard", "fluency", "natural", "professional", "academic", "creative"):
@@ -325,7 +327,10 @@ def test_cloakwriter_v3_72_combinations_and_short_essay_format(client):
                 ("social_post", {"short_essay": False, "social_post": True}),
             ):
                 sp = build_system_prompt(mode=mode, level=level, **kwargs)
-                assert EDITORIAL in sp
+                if mode == "academic":
+                    assert ACADEMIC_SYSTEM_PROMPT in sp
+                else:
+                    assert EDITORIAL in sp
                 if fmt == "short_essay":
                     assert CW_SHORT_ESSAY in sp
                 elif fmt == "social_post":
@@ -335,6 +340,12 @@ def test_cloakwriter_v3_72_combinations_and_short_essay_format(client):
                 assert msgs[0]["content"] == sp
 
     assert len(seen) == 72
+
+    # Ensure build_rewrite_prompt uses ACADEMIC_SYSTEM_PROMPT verbatim without duplicating _BASE_SYSTEM
+    acad_sys, _ = build_rewrite_prompt(ACADEMIC_TEXT, RewriteMode.ACADEMIC, RewriteLevel.HEAVY)
+    assert ACADEMIC_SYSTEM_PROMPT in acad_sys
+    assert "PHASE 1 — CONTENT ANALYSIS" not in acad_sys
+    assert "8. UNIVERSAL SUBJECT ADAPTATION" in acad_sys
 
     with pytest.raises(ValueError):
         build_system_prompt(mode="natural", level="ultra", short_essay=True, social_post=True)

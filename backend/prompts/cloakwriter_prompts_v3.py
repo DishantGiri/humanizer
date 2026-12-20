@@ -1,6 +1,7 @@
 """Alias module exposing CloakWriter V3 prompt builders under prompts.cloakwriter_prompts_v3."""
 
 from prompts.cloakwriter_prompts import (
+    ACADEMIC_SYSTEM_PROMPT,
     BASE,
     EDITORIAL,
     LEVELS,
@@ -17,6 +18,7 @@ from prompts.cloakwriter_prompts import (
 )
 
 __all__ = [
+    "ACADEMIC_SYSTEM_PROMPT",
     "BASE",
     "EDITORIAL",
     "LEVELS",

@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from config import RewriteLevel, RewriteMode
 from plain_language import LITERAL
 from prompts.cloakwriter_prompts import (
+    ACADEMIC_SYSTEM_PROMPT as _CW_ACADEMIC_SYSTEM_PROMPT,
     EDITORIAL as _CW_EDITORIAL,
     LEVELS as _CW_LEVELS,
     MODES as _CW_MODES,
@@ -115,8 +116,16 @@ def build_rewrite_prompt(
     settings = settings or WritingSettings()
     mode_val = RewriteMode(mode).value
     level_val = int(RewriteLevel(level))
-    voice = _MODE_INSTRUCTIONS.get(mode_val, _MODE_INSTRUCTIONS["standard"])
-    system = f"{_BASE_SYSTEM}\n{voice}\n{_LEVEL_INSTRUCTIONS[level_val]}"
+    if mode_val == "academic":
+        system = (
+            f"{_CW_ACADEMIC_SYSTEM_PROMPT}\n\n"
+            "When non-technical phrasing conveys the exact same meaning, clear everyday words are preferred "
+            "over inflated diction. Keep protected keywords exactly as written, including capitalization and frequency.\n\n"
+            f"Level — {RewriteLevel(level).name.lower()}\n{_LEVEL_INSTRUCTIONS[level_val]}"
+        )
+    else:
+        voice = _MODE_INSTRUCTIONS.get(mode_val, _MODE_INSTRUCTIONS["standard"])
+        system = f"{_BASE_SYSTEM}\n{voice}\n{_LEVEL_INSTRUCTIONS[level_val]}"
 
     if settings.social_post:
         system += "\n\n" + _CW_SOCIAL

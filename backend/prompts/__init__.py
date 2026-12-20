@@ -1,5 +1,6 @@
 """Prompts package exporting prompt builders and cloakwriter_prompts."""
 
+from prompts.cloakwriter_prompts import ACADEMIC_SYSTEM_PROMPT
 from services.prompt_manager import (
     _BASE_SYSTEM,
     _LEVEL_INSTRUCTIONS,
@@ -14,6 +15,7 @@ from services.prompt_manager import (
 )
 
 __all__ = [
+    "ACADEMIC_SYSTEM_PROMPT",
     "_BASE_SYSTEM",
     "_LEVEL_INSTRUCTIONS",
     "_MODE_INSTRUCTIONS",
