@@ -51,6 +51,8 @@ from services.document_processor import (
 from services.detector_checker import run_detector_checks
 from services.dictionary_service import dictionary_capabilities, lookup_word
 from services.humanizer_engine import HybridHumanizerEngine
+from services.quality_evaluator import evaluate_document_quality
+from services.report_generator import export_analysis_csv, export_analysis_json
 from services.model_manager import get_model_manager
 from services.quality_analyzer import build_quality_analysis
 from services.readability_analyzer import count_prose_words
@@ -140,6 +142,14 @@ class SentenceRewriteRequest(BaseModel):
 
 class AICheckRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH, description="The text to analyze for AI forensic signals")
+
+
+class DeepAnalysisRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH)
+    original_text: Optional[str] = Field(default=None, max_length=MAX_INPUT_LENGTH)
+    is_markdown: Optional[bool] = None
+    include_external_detectors: bool = Field(default=False)
+    format: str = Field(default="json")
 
 
 class DetectorCheckRequest(BaseModel):
@@ -582,6 +592,53 @@ async def run_ai_check(request: AICheckRequest):
         raise HTTPException(422, "Enter some text to analyze.")
     report = AICheckEngine.analyze(request.text)
     return report.to_dict()
+
+
+@router.post("/analysis/deep")
+def deep_analysis(request: DeepAnalysisRequest, response: Response):
+    """Run 4-stage Macro, Sentence, Micro, and Final Assessment analysis."""
+    if not request.text.strip():
+        raise HTTPException(422, "Enter some text to analyze.")
+    response.headers["Cache-Control"] = "no-store"
+    is_md = request.is_markdown if request.is_markdown is not None else has_markdown_syntax(request.text)
+    return evaluate_document_quality(
+        request.text,
+        original_text=request.original_text,
+        is_markdown=is_md,
+        include_external_detectors=request.include_external_detectors,
+    )
+
+
+@router.post("/analysis/export")
+def export_deep_analysis(request: DeepAnalysisRequest):
+    """Export 4-stage analysis report as JSON or CSV."""
+    if not request.text.strip():
+        raise HTTPException(422, "Enter some text to export.")
+    is_md = request.is_markdown if request.is_markdown is not None else has_markdown_syntax(request.text)
+    report = evaluate_document_quality(
+        request.text,
+        original_text=request.original_text,
+        is_markdown=is_md,
+        include_external_detectors=request.include_external_detectors,
+    )
+    fmt = (request.format or "json").strip().lower()
+    if fmt == "csv":
+        return Response(
+            content=export_analysis_csv(report),
+            media_type="text/csv",
+            headers={
+                "Content-Disposition": 'attachment; filename="cloakwriter-analysis.csv"',
+                "Cache-Control": "no-store",
+            },
+        )
+    return Response(
+        content=export_analysis_json(report),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": 'attachment; filename="cloakwriter-analysis.json"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post("/detector-check")

@@ -293,6 +293,61 @@ export interface DetectorRetryResponse {
   meaning_preserved?: boolean;
 }
 
+export interface DeepSentenceItem {
+  sentence_id: number;
+  original_sentence: string;
+  start: number;
+  end: number;
+  word_count: number;
+  grammar_issues: string[];
+  readability_issues: string[];
+  repeated_expressions: string[];
+  clarity_suggestions: string[];
+  sentence_complexity: 'low' | 'medium' | 'high';
+  status: 'clean' | 'needs_review';
+}
+
+export interface DeepAnalysisReport {
+  processing_time_ms: number;
+  macro: {
+    word_count: number;
+    sentence_count: number;
+    paragraph_count: number;
+    readability_score: number;
+    readability_grade: string;
+    vocabulary_diversity: number;
+    mtld: number;
+    mattr: number;
+    document_coherence: number;
+    repeated_phrases: { phrase: string; count: number }[];
+    avg_sentence_length: number;
+    paragraph_length_distribution: { paragraph: number; word_count: number }[];
+    reading_time: ReadingTime;
+  };
+  sentences: DeepSentenceItem[];
+  micro: {
+    pos_distribution: Record<string, number>;
+    lexical_density: number;
+    vocabulary_diversity: number;
+    word_frequency_distribution: { common: number; moderate: number; rare: number };
+    repeated_ngrams: { phrase: string; count: number }[];
+    grammatical_consistency: number;
+    punctuation_distribution: Record<string, number>;
+    redundant_expressions: string[];
+  };
+  assessment: {
+    grammar_quality: number;
+    readability: number;
+    clarity: number;
+    vocabulary_diversity: number;
+    writing_consistency: number;
+    repetition: number;
+    meaning_preservation: number | null;
+    overall_editorial_quality: number;
+  };
+  ai_signals: DetectorCheckReport;
+}
+
 export interface ApiError {
   detail?: string | any;
   message?: string;
@@ -1493,6 +1548,27 @@ export async function retryHumanizeUntilPass(
   if (!response.ok) {
     const errorJson = await response.json().catch(() => null);
     throw new Error(parseErrorMessage(errorJson, 'Retry humanization failed.'));
+  }
+  return response.json();
+}
+
+export async function runDeepAnalysis(
+  text: string,
+  originalText?: string,
+  isMarkdown?: boolean,
+): Promise<DeepAnalysisReport> {
+  const response = await fetch(`${API_BASE}/api/analysis/deep`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text,
+      original_text: originalText || null,
+      is_markdown: isMarkdown ?? null,
+    }),
+  });
+  if (!response.ok) {
+    const errorJson = await response.json().catch(() => null);
+    throw new Error(parseErrorMessage(errorJson, 'Deep analysis failed.'));
   }
   return response.json();
 }

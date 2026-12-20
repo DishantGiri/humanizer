@@ -60,8 +60,8 @@ import {
 import { getAvatarInitial } from '@/lib/utils';
 import {
   rewriteTextStream, analyzeText, runAICheck, rewriteSentence, analyzePair,
-  checkDetectors, retryHumanizeUntilPass,
-  type Preferences, type TextStats, type AICheckReport, type DetectorCheckReport,
+  checkDetectors, retryHumanizeUntilPass, runDeepAnalysis,
+  type Preferences, type TextStats, type AICheckReport, type DetectorCheckReport, type DeepAnalysisReport,
   parseUploadedFile,
   getCurrentUser,
   getUserFromToken,
@@ -98,6 +98,7 @@ const AuthModal = dynamic(() => import('@/components/AuthModal'));
 const DiffView = dynamic(() => import('@/components/DiffView'));
 import { HighlightedOutputText } from '@/components/DiffView';
 import DetectorCheckPanel from '@/components/DetectorCheckPanel';
+import DeepAnalysisDashboard from '@/components/DeepAnalysisDashboard';
 
 function DashboardSkeleton({ sidebarCollapsed = false }: { sidebarCollapsed?: boolean }) {
   return (
@@ -157,6 +158,8 @@ export default function DashboardPage() {
   const [checkingDetectors, setCheckingDetectors] = useState(false);
   const [retryingHumanize, setRetryingHumanize] = useState(false);
   const [detectorStatusMsg, setDetectorStatusMsg] = useState<string | null>(null);
+  const [deepReport, setDeepReport] = useState<DeepAnalysisReport | null>(null);
+  const [loadingDeepReport, setLoadingDeepReport] = useState(false);
   const outputText = result?.rewritten_text ?? result?.rewritten ?? '';
 
   // File upload & Markdown WYSIWYG state
@@ -847,6 +850,19 @@ export default function DashboardPage() {
       setRetryingHumanize(false);
     }
   }, [result, outputText, inputText, mode, level, preferences.keywords]);
+
+  const handleRunDeepAnalysis = useCallback(async () => {
+    if (!outputText.trim()) return;
+    setLoadingDeepReport(true);
+    try {
+      const rep = await runDeepAnalysis(outputText, result?.original_text ?? inputText, result?.is_markdown ?? false);
+      setDeepReport(rep);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Deep analysis failed.');
+    } finally {
+      setLoadingDeepReport(false);
+    }
+  }, [outputText, result?.original_text, result?.is_markdown, inputText]);
 
   const activeDetectorReport: DetectorCheckReport | null = result?.detector_checks ?? (result?.ai_check
     ? {
@@ -1548,6 +1564,15 @@ export default function DashboardPage() {
                         <span className="chip">{outputText.length} chars</span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="diff-copy-btn"
+                          onClick={handleRunDeepAnalysis}
+                          disabled={loadingDeepReport}
+                        >
+                          {loadingDeepReport ? <Loader2 size={12} className="spinner-animate" /> : <Gauge size={12} />}
+                          <span>{loadingDeepReport ? 'Analyzing…' : deepReport ? 'Refresh 4-Stage Report' : '4-Stage Quality Report'}</span>
+                        </button>
                         {outputIsMarkdown && (
                           <button
                             type="button"
@@ -1598,6 +1623,8 @@ export default function DashboardPage() {
                         onRetryHumanize={handleRetryHumanize}
                       />
                     )}
+
+                    {deepReport && <DeepAnalysisDashboard report={deepReport} />}
                   </div>
                 )}
 
