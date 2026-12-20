@@ -14,7 +14,8 @@ from config import RewriteMode, RewriteLevel, MAX_INPUT_LENGTH, MIN_INPUT_WORDS
 from analyzer import analyze
 from utils import count_changes, compute_reading_time, sanitize_input, compute_word_diff
 from rewrite_quality import consistency_issue
-from writing import WritingSettings, keyword_count
+from writing import WritingSettings, keyword_count, detect_language, profile_comparison
+from routes.profiles import saved_profile
 from db import execute_query, fetch_all, fetch_one
 from routes.auth import get_optional_user_from_token, get_current_user_from_token, UserResponse
 from cache_limiter import get_cached_rewrite, set_cached_rewrite, is_rate_limited
@@ -33,7 +34,7 @@ router = APIRouter(prefix="/api", tags=["rewrite"])
 class RewriteRequest(WritingSettings):
     text: str = Field(..., min_length=1, description="The text to rewrite")
     mode: RewriteMode = Field(default=RewriteMode.STANDARD, description="Rewrite style mode")
-    level: RewriteLevel = Field(default=RewriteLevel.MODERATE, description="Rewrite intensity level (1-3)")
+    level: RewriteLevel = Field(default=RewriteLevel.MODERATE, description="Rewrite intensity level (1-4)")
     preserve_markdown: Optional[bool] = Field(
         default=None,
         description="Preserve Markdown structure and keep headings/tables verbatim. Auto-detected if omitted.",
@@ -41,11 +42,11 @@ class RewriteRequest(WritingSettings):
 
 
 class AnalyzeRequest(BaseModel):
-    text: str = Field(..., min_length=1, description="The text to analyze")
+    text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH, description="The text to analyze")
 
 
 class AICheckRequest(BaseModel):
-    text: str = Field(..., min_length=1, description="The text to analyze for AI forensic signals")
+    text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH, description="The text to analyze for AI forensic signals")
 
 
 class StatsResponse(BaseModel):
@@ -79,6 +80,9 @@ class RewriteResponse(BaseModel):
     meaning_preserved: bool
     meaning_reason: str
     editing_note: str = ""
+    detected_language: str = "und"
+    style_comparison: dict | None = None
+    keyword_counts: list[dict] = Field(default_factory=list)
     meaning_preservation_score: float = 95.0
     similarity_metrics: Optional[dict] = None
     nlp_analysis: Optional[dict] = None
@@ -89,11 +93,20 @@ class RewriteResponse(BaseModel):
 
 # ── Endpoints ───────────────────────────────────────────────────────────────
 
+@router.post("/analyze")
+def analyze_text(request: AnalyzeRequest):
+    if not request.text.strip():
+        raise HTTPException(422, "Enter some text to analyze.")
+    return {**analyze(request.text).to_dict(), "detected_language": detect_language(request.text)}
+
+
 @router.post("/ai-check")
 async def run_ai_check(request: AICheckRequest):
     """
     Forensic AI detection endpoint implementing Signals A through I (0 to 27 points).
     """
+    if not request.text.strip():
+        raise HTTPException(422, "Enter some text to analyze.")
     report = AICheckEngine.analyze(request.text)
     return report.to_dict()
 
@@ -285,17 +298,24 @@ def rewrite_text(
         doc_title, text_body = extract_document_title(clean_text)
 
     settings = WritingSettings.model_validate(request.model_dump(include=set(WritingSettings.model_fields)))
+    settings._language = detect_language(clean_text)
     if request.mode == RewriteMode.PERSONAL:
-        if len({sample.casefold() for sample in settings.writing_samples}) < 3:
-            raise HTTPException(422, "Write Like Me needs 3 to 5 different writing samples.")
-    elif settings.writing_samples:
-        raise HTTPException(422, "Choose Write Like Me to use writing samples.")
+        if settings.use_profile:
+            if not user:
+                raise HTTPException(401, "Sign in to use your writing profile.")
+            settings._profile = saved_profile(user.id)
+            if not settings._profile:
+                raise HTTPException(422, "Save your writing profile first.")
+        elif not settings.writing_samples:
+            raise HTTPException(422, "Add a writing sample or choose your saved profile.")
+    elif settings.writing_samples or settings.use_profile:
+        raise HTTPException(422, "Choose Write Like Me to use a personal profile.")
     if any(not keyword_count(clean_text, word) for word in settings.keywords):
         raise HTTPException(422, "Each protected keyword must appear in the original with the same capitalization.")
 
     custom = bool(settings.model_dump(exclude_defaults=True))
     notes = []
-    cache_mode = f"voice-v4:{request.mode.value}" + (":md" if is_markdown else "")
+    cache_mode = f"voice-v5:{request.mode.value}" + (":md" if is_markdown else "")
 
     # Step B: Check Redis cache
     cached_output = None if custom else get_cached_rewrite(clean_text, cache_mode, request.level.value)
@@ -340,7 +360,7 @@ def rewrite_text(
         notes.append("No wording changed. This request did not count toward your daily limit.")
 
     # Step C: RapidFuzz & SentenceTransformers Similarity Metrics
-    sim_metrics = calculate_similarity_metrics(clean_text, rewritten)
+    sim_metrics = calculate_similarity_metrics(clean_text, rewritten, english=settings._language == "en")
 
     # Step D: spaCy NLP Analysis
     nlp_data = analyze_text_nlp(rewritten)
@@ -377,6 +397,7 @@ def rewrite_text(
         """
         execute_query(q_hist, (hist_id, user.id, clean_text, rewritten, request.mode.value, int(request.level), word_cnt, created_at))
 
+    author = settings.author_profile()
     return RewriteResponse(
         rewritten=rewritten,
         original_stats=original_stats.to_dict(),
@@ -386,6 +407,10 @@ def rewrite_text(
         meaning_preserved=meaning_preserved,
         meaning_reason=meaning_reason,
         editing_note=" ".join(notes),
+        detected_language=settings._language,
+        style_comparison=profile_comparison(author, rewritten, settings._language) if author else None,
+        keyword_counts=[{"keyword": k, "before": keyword_count(clean_text, k),
+                         "after": keyword_count(rewritten, k)} for k in settings.keywords],
         meaning_preservation_score=sim_metrics.get("meaning_preservation_score", 95.0),
         similarity_metrics=sim_metrics,
         nlp_analysis=nlp_data,

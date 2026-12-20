@@ -12,6 +12,7 @@ from fastapi.exceptions import HTTPException, RequestValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from routes.rewrite import router as rewrite_router
+from routes.profiles import router as profile_router
 from routes.auth import router as auth_router
 from routes.admin import router as admin_router
 from db import fetch_one, fetch_all
@@ -138,7 +139,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={"detail": [
             {key: error[key] for key in ("type", "loc", "msg")}
             for error in exc.errors()
-        ] if request.url.path == "/api/rewrite" else exc.errors()},
+        ] if request.url.path in ("/api/rewrite", "/api/writing-profile", "/api/analyze", "/api/ai-check") else exc.errors()},
         headers=headers,
     )
 
@@ -163,9 +164,9 @@ async def global_exception_handler(request: Request, exc: Exception):
 async def startup_event():
     """Pre-warm NLP models and sentence embeddings on server startup."""
     try:
-        from similarity import _load_sentence_transformers
-        _load_sentence_transformers()
-        logger.info("SentenceTransformers pre-warmed successfully.")
+        from similarity import load_embedding_model
+        if load_embedding_model() is not None:
+            logger.info("Local embedding model loaded.")
     except Exception as err:
         logger.info("SentenceTransformers pre-warm skipped: %s", err)
 
@@ -173,6 +174,7 @@ async def startup_event():
 # ── Routes ──────────────────────────────────────────────────────────────────
 
 app.include_router(rewrite_router)
+app.include_router(profile_router)
 app.include_router(auth_router)
 app.include_router(admin_router)
 

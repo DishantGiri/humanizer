@@ -7,6 +7,10 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 // ── Types ──────────────────────────────────────────────────────────────────
 
 export type RewriteMode =
+  | 'personal'
+  | 'paraphrase'
+  | 'advanced'
+  | 'seo'
   | 'standard'
   | 'fluency'
   | 'natural'
@@ -28,7 +32,11 @@ export function formatModeLabel(mode?: string | null): string {
     standard: 'Standard',
     native: 'Standard',
     fluency: 'Fluency',
-    professional: 'Fluency',
+    professional: 'Professional',
+    personal: 'Write Like Me',
+    paraphrase: 'Paraphraser',
+    advanced: 'Advanced',
+    seo: 'SEO',
     natural: 'Natural',
     casual: 'Natural',
     academic: 'Academic',
@@ -50,9 +58,30 @@ export function formatPlanLabel(planStr?: string | null): string {
   return 'Free';
 }
 
-export type RewriteLevel = 1 | 2 | 3;
+export type RewriteLevel = 1 | 2 | 3 | 4;
 
-export interface RewriteRequest {
+export interface WritingProfile {
+  language: string;
+  sample_count: number;
+  word_count: number;
+  average_sentence_words: number;
+  average_paragraph_words: number;
+  contractions_per_100_words: number;
+  short_sentence_percent: number;
+  connectors: string[];
+}
+
+export interface Preferences {
+  tone?: string;
+  audience?: string;
+  language?: string;
+  reading_level?: string;
+  word_count?: number;
+  keywords?: string[];
+  use_profile?: boolean;
+}
+
+export interface RewriteRequest extends Preferences {
   text: string;
   mode: RewriteMode;
   level: RewriteLevel;
@@ -71,6 +100,10 @@ export interface TextStats {
   readability_grade: string;
   grammar_score?: number;
   grammar_issues_count?: number;
+  grammar_issues?: { excerpt: string; message: string; offset: number }[];
+  detected_language?: string;
+  passive_sentence_percent?: number;
+  sentence_lengths?: number[];
   vocabulary_diversity: number;
   hedging_count?: number;
   predictable_patterns_count?: number;
@@ -129,11 +162,15 @@ export interface RewriteResponse {
   meaning_preserved: boolean;
   meaning_reason: string;
   editing_note?: string;
+  detected_language?: string;
+  style_comparison?: Record<string, { profile: number; output: number }> | null;
+  keyword_counts?: { keyword: string; before: number; after: number }[];
   meaning_preservation_score?: number;
   similarity_metrics?: {
     fuzzy_similarity?: number;
     token_set_ratio?: number;
-    semantic_similarity?: number;
+    semantic_similarity?: number | null;
+    word_overlap?: number;
     meaning_preservation_score?: number;
     is_duplicate?: boolean;
   };
@@ -435,6 +472,19 @@ export async function rewriteText(request: RewriteRequest, token?: string | null
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+export async function writingProfile(token: string, method: 'GET' | 'POST' | 'DELETE', samples?: string[]): Promise<WritingProfile | null> {
+  const response = await fetch(`${API_BASE}/api/writing-profile`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    body: samples ? JSON.stringify({ samples }) : undefined,
+  });
+  if (!response.ok) {
+    throw new Error(parseErrorMessage(await response.json().catch(() => null), 'Could not access your writing profile.'));
+  }
+  return response.json();
 }
 
 export async function analyzeText(text: string): Promise<TextStats> {
@@ -1144,6 +1194,7 @@ export const MODES: { value: RewriteMode; label: string; icon: ModeIcon; descrip
 
 export const LEVELS: { value: RewriteLevel; label: string; description: string }[] = [
   { value: 1, label: 'Light',    description: 'Grammar fixes, small improvements' },
-  { value: 2, label: 'Moderate', description: 'Restructured sentences, better flow' },
-  { value: 3, label: 'Heavy',    description: 'Significant restructuring' },
+  { value: 2, label: 'Balanced', description: 'Restructure sentences for better flow' },
+  { value: 3, label: 'Advanced', description: 'Reorganize entire paragraphs' },
+  { value: 4, label: 'Ultra', description: 'Rebuild the draft from its main ideas' },
 ];

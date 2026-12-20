@@ -1,92 +1,61 @@
-"""
-Similarity and Meaning Preservation Engine using RapidFuzz and SentenceTransformers.
-Computes structural edit distance, fuzzy ratio, and semantic meaning preservation scores.
-"""
+"""Local English sentence embeddings with a separately labelled lexical fallback."""
 
+from functools import lru_cache
 import logging
-from typing import Dict, Any
+from rapidfuzz import fuzz
 
 logger = logging.getLogger(__name__)
+MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
-# RapidFuzz initialization
-try:
-    from rapidfuzz import fuzz, distance
-    HAS_RAPIDFUZZ = True
-except ImportError:
-    HAS_RAPIDFUZZ = False
-    logger.warning("RapidFuzz not installed. Falling back to basic string comparison.")
 
-# SentenceTransformers initialization
-_st_model = None
-HAS_SENTENCE_TRANSFORMERS = False
-
-def _load_sentence_transformers():
-    global _st_model, HAS_SENTENCE_TRANSFORMERS
-    if _st_model is not None:
-        return _st_model
+@lru_cache(maxsize=1)
+def load_embedding_model():
+    # Never download a model on a user's request. Docker preloads it at build time.
     try:
-        from sentence_transformers import SentenceTransformer
-        try:
-            _st_model = SentenceTransformer("all-MiniLM-L6-v2", local_files_only=True)
-        except Exception:
-            _st_model = SentenceTransformer("all-MiniLM-L6-v2")
-        HAS_SENTENCE_TRANSFORMERS = True
-        return _st_model
-    except Exception as e:
-        logger.info("SentenceTransformers model unavailable: %s", e)
-        HAS_SENTENCE_TRANSFORMERS = False
+        from fastembed import TextEmbedding
+        return TextEmbedding(model_name=MODEL, threads=2, local_files_only=True)
+    except Exception as error:
+        logger.warning("Embeddings unavailable (%s), using text overlap.", type(error).__name__)
         return None
 
 
-def calculate_similarity_metrics(original_text: str, rewritten_text: str) -> Dict[str, Any]:
-    """
-    Calculate semantic similarity, fuzzy ratio, and meaning preservation scores.
-    """
-    if not original_text or not rewritten_text:
-        return {
-            "fuzzy_similarity": 0.0,
-            "token_set_ratio": 0.0,
-            "semantic_similarity": 0.0,
-            "meaning_preservation_score": 0.0,
-            "is_duplicate": False
-        }
+def semantic_similarity(source: str, draft: str) -> float | None:
+    model = load_embedding_model()
+    if model is None:
+        return None
+    try:
+        import numpy as np
+        # Pool short chunks so the end of a long document contributes too.
+        def chunks(text):
+            words = text.split()
+            return [" ".join(words[i:i + 96]) for i in range(0, len(words), 96)]
+        a, b = chunks(source), chunks(draft)
+        vectors = list(model.embed(a + b, batch_size=16))
+        left = np.mean(vectors[:len(a)], axis=0)
+        right = np.mean(vectors[len(a):], axis=0)
+        cosine = float(left @ right) / max(float(np.linalg.norm(left) * np.linalg.norm(right)), 1e-9)
+        return round(100 * min(1, max(0, cosine)), 1)
+    except Exception as error:
+        logger.warning("Embedding comparison failed (%s).", type(error).__name__)
+        return None
 
-    # 1. RapidFuzz structural fuzzy metrics
-    if HAS_RAPIDFUZZ:
-        fuzzy_ratio = round(fuzz.ratio(original_text, rewritten_text), 2)
-        token_set = round(fuzz.token_set_ratio(original_text, rewritten_text), 2)
-        token_sort = round(fuzz.token_sort_ratio(original_text, rewritten_text), 2)
-    else:
-        fuzzy_ratio = 50.0
-        token_set = 50.0
-        token_sort = 50.0
 
-    # Check duplicate (if text was untouched / 100% identical)
-    is_duplicate = fuzzy_ratio >= 98.0 and original_text.strip() == rewritten_text.strip()
-
-    # 2. SentenceTransformers semantic similarity
-    st_model = _load_sentence_transformers()
-    semantic_sim = 0.0
-    if st_model is not None:
-        try:
-            embeddings = st_model.encode([original_text, rewritten_text])
-            from sentence_transformers import util
-            cosine_score = util.cos_sim(embeddings[0], embeddings[1]).item()
-            semantic_sim = round(max(0.0, min(1.0, cosine_score)) * 100, 2)
-        except Exception as err:
-            logger.warning("Error calculating sentence embeddings: %s", err)
-            semantic_sim = token_set
-    else:
-        # High token overlap fallback estimation
-        semantic_sim = round((token_set * 0.7) + (token_sort * 0.3), 2)
-
-    # 3. Overall Meaning Preservation Score (0-100%)
-    meaning_preservation_score = round((semantic_sim * 0.6) + (token_set * 0.4), 1)
-
+def calculate_similarity_metrics(original_text: str, rewritten_text: str, *, english: bool = True) -> dict:
+    valid = bool(original_text.strip() and rewritten_text.strip())
+    token_set = fuzz.token_set_ratio(original_text, rewritten_text) if valid else 0
+    token_sort = fuzz.token_sort_ratio(original_text, rewritten_text) if valid else 0
+    semantic = semantic_similarity(original_text, rewritten_text) if valid and english else None
+    overlap = round(0.7 * token_set + 0.3 * token_sort, 1)
     return {
-        "fuzzy_similarity": fuzzy_ratio,
-        "token_set_ratio": token_set,
-        "semantic_similarity": semantic_sim,
-        "meaning_preservation_score": min(100.0, max(0.0, meaning_preservation_score)),
-        "is_duplicate": is_duplicate
+        "fuzzy_similarity": round(fuzz.ratio(original_text, rewritten_text), 2) if valid else 0,
+        "token_set_ratio": round(token_set, 2),
+        "word_overlap": overlap,
+        "semantic_similarity": semantic,
+        "meaning_preservation_score": round(0.6 * semantic + 0.4 * token_set, 1) if semantic is not None else overlap,
+        "is_duplicate": valid and original_text.strip() == rewritten_text.strip(),
     }
+
+
+if __name__ == "__main__":
+    from fastembed import TextEmbedding
+    TextEmbedding(model_name=MODEL, threads=2)

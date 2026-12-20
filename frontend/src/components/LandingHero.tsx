@@ -106,7 +106,7 @@ export default function LandingHero({
     {
       question: 'What rewrite levels does CloakWriter offer?',
       answer:
-        'Light fixes small problems, Moderate rephrases wordy sentences, and Heavy allows more restructuring.',
+        'Light fixes small problems. Balanced rephrases sentences. Advanced reorganizes paragraphs. Ultra rebuilds the draft from its main ideas.',
     },
     {
       question: 'Is my text stored or shared with third parties?',
@@ -328,7 +328,7 @@ export default function LandingHero({
               </div>
 
               <div className="landing-hero__proof">
-                {['5 writing styles', '3 editing levels', 'Markdown support'].map(feature => (
+                {['6 writing styles', '4 editing levels', 'Markdown support'].map(feature => (
                   <div key={feature} className="landing-hero__proof-badge">
                     <Check size={14} />
                     <span>{feature}</span>

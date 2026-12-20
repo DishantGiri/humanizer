@@ -6,7 +6,7 @@ Computes metrics on input text: word count, readability, vocabulary diversity, e
 import re
 import math
 from collections import Counter
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from functools import lru_cache
 
 import textstat
@@ -33,6 +33,9 @@ class TextStats:
     repeated_phrases: list[dict] = None
     passive_voice_count: int = 0
     reading_time_seconds: int = 0
+    sentence_lengths: list[int] = field(default_factory=list)
+    passive_sentence_percent: float = 0.0
+    grammar_issues: list[dict] = field(default_factory=list)
 
     def __post_init__(self):
         if self.repeated_words is None:
@@ -62,8 +65,8 @@ STOP_WORDS = {
 
 PASSIVE_PATTERN = re.compile(
     r'\b(?:is|are|was|were|be|been|being)\s+'
-    r'(?:\w+\s+)*?'
-    r'(?:\w+ed|(?:writ|driv|giv|tak|spok|chos|brok|stolen|known|shown|grown|thrown|worn|torn|sworn|born|borne|drawn|withdrawn|flown|blown|frozen|chosen|hidden|ridden|written|bitten|eaten|beaten|forgotten|gotten|proven|shaken|mistaken|undertaken|awoken)en?)\b',
+    r'(?:(?:not|never|also|\w+ly)\s+){0,3}'
+    r'(?:\w+ed|written|driven|given|taken|spoken|chosen|broken|stolen|known|shown|grown|thrown|worn|torn|sworn|born|borne|drawn|withdrawn|flown|blown|frozen|hidden|ridden|bitten|eaten|beaten|forgotten|gotten|proven|shaken|mistaken|undertaken|awoken|made|sent|built|bought|sold|seen)\b',
     re.IGNORECASE,
 )
 
@@ -76,7 +79,7 @@ def _split_sentences(text: str) -> list[str]:
 
 def _get_words(text: str) -> list[str]:
     """Extract lowercase words from text."""
-    return re.findall(r"[a-z']+", text.lower())
+    return re.findall(r"[^\W_]+(?:['’][^\W_]+)*", text.lower())
 
 
 def _find_repeated_words(words: list[str], min_count: int = 3) -> list[dict]:
@@ -127,22 +130,10 @@ def _readability_label(score: float) -> str:
         return "Very Difficult"
 
 
-def calculate_grammar_score(text: str) -> tuple[float, int]:
-    """
-    Evaluates real grammatical correctness, sentence completeness, and boundary integrity.
-    Detects:
-    1. Erroneous mid-sentence periods and fragments (e.g., 'into. Individual', 'adds. Up', 'tasks. Freeing').
-    2. Missing main clause / relative pronoun fragments ('That expanded exponentially').
-    3. Trailing prepositions or particles with periods.
-    4. Consecutive or duplicate punctuation marks.
-    Returns (grammar_score_percent, issues_count).
-    """
-    if not text or not text.strip():
-        return 100.0, 0
-
-    issues = 0
-    sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if s.strip()]
-
+def grammar_issues(text: str) -> list[dict]:
+    """Conservative English checks. Keep a short excerpt so each flag is actionable."""
+    issues = []
+    sentences = _split_sentences(text)
     fragment_patterns = [
         # Preposition/verb before period followed by word: 'into. Individual', 'adds. Up'
         r'\b(into|with|from|about|through|under|over|upon|at|by|to|for|of|as|how|even|between|among|than|adds|takes|sets|turns|points)\.\s+[A-Za-z]',
@@ -156,23 +147,36 @@ def calculate_grammar_score(text: str) -> tuple[float, int]:
         r'\.{2,}|,,+|\s+[,.;:!?]|\.\s*,',
     ]
 
-    for pat in fragment_patterns:
-        matches = re.findall(pat, text)
-        issues += len(matches)
+    messages = [
+        "Check whether the sentence ends too early.",
+        "Check capitalization at the start of this sentence.",
+        "Check whether the second clause needs a subject.",
+        "Check the relative clause for a missing main clause.",
+        "Review the spacing or repeated punctuation.",
+    ]
+    rules = list(zip(fragment_patterns, messages)) + [
+        (r"(?i)\b(the|a|an|is|are|was|were|to|of|and|in|for|with|on)\s+\1\b", "Remove the repeated word if unintended."),
+        (r"(?i)\b(?:they|we|you) (?:is|has|does)\b|\b(?:he|she|it) (?:are|have|do)\b",
+         "Check subject and verb agreement."),
+        (r"(?i)\b(?:teh|recieve|seperate|occured|definately|grammer)\b", "Check the spelling of this word."),
+    ]
+    for pattern, message in rules:
+        for match in re.finditer(pattern, text):
+            issues.append({"excerpt": text[max(0, match.start()-18):match.end()+18].strip(),
+                           "message": message, "offset": match.start()})
+    for sentence in sentences:
+        words = sentence.split()
+        if len(words) <= 3 and words and words[0].lower() in (
+            "that", "which", "who", "where", "because", "although", "freeing", "providing"
+        ):
+            issues.append({"excerpt": sentence, "message": "Check for a sentence fragment.",
+                           "offset": text.find(sentence)})
+    return sorted(issues, key=lambda issue: issue["offset"])
 
-    for s in sentences:
-        words = s.split()
-        if len(words) <= 3 and not any(w.lower() in ('yes', 'no', 'indeed', 'exactly', 'thanks', 'sure') for w in words):
-            if words and words[0].lower() in ('that', 'which', 'who', 'where', 'because', 'although', 'freeing', 'providing'):
-                issues += 1
 
-    if len(sentences) > 0:
-        penalty = min(75.0, (issues * 6.0))
-        score = max(25.0, 100.0 - penalty)
-    else:
-        score = 100.0
-
-    return round(score, 1), issues
+def calculate_grammar_score(text: str) -> tuple[float, int]:
+    count = len(grammar_issues(text))
+    return max(25.0, 100.0 - count * 6), count
 
 
 # ── Hedging & Predictable Pattern Detection ─────────────────────────────────
@@ -256,7 +260,8 @@ def analyze(text: str) -> TextStats:
     readability = max(0.0, min(100.0, readability))
 
     # Grammar score calculation
-    grammar_score, grammar_issues = calculate_grammar_score(text)
+    flags = grammar_issues(text)
+    grammar_score = max(25.0, 100.0 - 6 * len(flags))
 
     # Vocabulary diversity
     unique_words = set(words)
@@ -285,7 +290,10 @@ def analyze(text: str) -> TextStats:
         readability_score=round(readability, 1),
         readability_grade=_readability_label(readability),
         grammar_score=grammar_score,
-        grammar_issues_count=grammar_issues,
+        grammar_issues_count=len(flags),
+        grammar_issues=flags[:50],
+        sentence_lengths=sentence_lens,
+        passive_sentence_percent=round(100 * sum(bool(PASSIVE_PATTERN.search(s)) for s in sentences) / sentence_count, 1),
         vocabulary_diversity=diversity,
         hedging_count=hedging_count,
         predictable_patterns_count=predictable_count,

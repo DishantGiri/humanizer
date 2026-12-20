@@ -503,7 +503,7 @@ class TextRewriter:
         level_val = level.value if hasattr(level, 'value') else int(level)
         if level_val == 1:
             temp, freq_p, pres_p = 0.3, 0.0, 0.0
-        elif level_val == 3:
+        elif level_val >= 3:
             temp, freq_p, pres_p = 0.8, 0.15, 0.05
         else:
             temp, freq_p, pres_p = 0.55, 0.1, 0.0

@@ -24,6 +24,31 @@ _DATE = re.compile(
     r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December|"
     r"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b"
 )
+_RELATIVE_DATE = re.compile(
+    r"\b(?:(?:last|next|this|previous|following|coming|past)\s+"
+    r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month|year|quarter|"
+    r"january|february|march|april|may|june|july|august|september|october|november|december)"
+    r"|yesterday|tomorrow|today)\b"
+)
+_VIEWPOINT = (
+    re.compile(r"\b(?:i|me|my|mine|myself)\b", re.I),
+    re.compile(r"\b(?:we|our|ours|us|ourselves)\b", re.I),
+    re.compile(r"\b(?:you|your|yours|yourself|yourselves)\b", re.I),
+)
+_SCOPE = re.compile(r"\b(?:everyone|everybody|anyone|anybody|everything|anything|all people)\b", re.I)
+
+
+def protected_facts(text: str) -> dict:
+    """Collect reminders for the editor without inferring new facts."""
+    return {
+        "relative_dates": _RELATIVE_DATE.findall(text.lower()),
+        "dates": _DATE.findall(text),
+        "numbers": _NUMBER.findall(text),
+        "viewpoints": [name for name, pattern in zip(("I", "we", "you"), _VIEWPOINT)
+                       if pattern.search(LITERAL.sub(" ", text))],
+    }
+
+
 _META = re.compile(
     r"(^|\n)(?:sure[!,]|as an ai\b|here(?:'s| is) (?:your|the) (?:rewrit|revis)|"
     r"analysis:|word count:|<[/]?(?:source|draft|think)>|\x60{3})", re.I
@@ -63,11 +88,18 @@ def consistency_issue(source: str, candidate: str) -> str | None:
     if _META.search(candidate) and not _META.search(source):
         return "Unexpected model commentary."
     if LITERAL.findall(source) != LITERAL.findall(candidate):
-        return "A quotation, citation, link or code span changed."
+        return "A quotation, citation, link, formula or code span changed."
     if (_NUMBER.findall(source) != _NUMBER.findall(candidate)
             or _QUANTITY.findall(source.lower()) != _QUANTITY.findall(candidate.lower())
             or _DATE.findall(source) != _DATE.findall(candidate)):
         return "A number, unit or date changed."
+    if _RELATIVE_DATE.findall(source.lower()) != _RELATIVE_DATE.findall(candidate.lower()):
+        return "Keep relative dates and time references intact."
+    original_prose, draft_prose = LITERAL.sub(" ", source), LITERAL.sub(" ", candidate)
+    if any(bool(p.search(original_prose)) != bool(p.search(draft_prose)) for p in _VIEWPOINT):
+        return "Restore the original speaker and point of view. Keep the original actors."
+    if _SCOPE.findall(original_prose.lower()) != _SCOPE.findall(draft_prose.lower()):
+        return "Restore who or what the statement applies to. Do not generalize the group."
     before, after = _directions(source), _directions(candidate)
     if before and after and before != after:
         return "A comparison may have been reversed."

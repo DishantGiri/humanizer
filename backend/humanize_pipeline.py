@@ -13,7 +13,8 @@ from markdown_handler import humanize_markdown_document
 from plain_language import sentences
 from prompts import build_naturalness_polish_prompt
 from rewriter import TextRewriter, generation_budget
-from writing import WritingSettings, style_profile
+from writing import WritingSettings, style_profile, writing_profile
+from similarity import semantic_similarity
 from rewrite_quality import candidate_issue, consistency_issue, reading_cost
 
 logger = logging.getLogger(__name__)
@@ -55,17 +56,19 @@ class StandardHumanizePipeline:
 
         start = time.monotonic()
         mode, level = RewriteMode(mode), RewriteLevel(level)
-        intensity = {1: 0.4, 2: 0.7, 3: 1.0}[level]
+        intensity = {1: 0.4, 2: 0.7, 3: 1.0, 4: 1.0}[level]
         simple = mode in (RewriteMode.SIMPLE, RewriteMode.CONCISE)
         settings = settings or WritingSettings()
         personal = mode == RewriteMode.PERSONAL
-        profile = style_profile("\n".join(settings.writing_samples)) if personal else None
-        flexible = mode == RewriteMode.ADVANCED and not preserve_markdown
+        profile = settings.author_profile() if personal else None
+        flexible = (mode == RewriteMode.ADVANCED or level >= RewriteLevel.HEAVY) and not preserve_markdown
         parts = [text.strip()] if flexible else _BREAK.split(text.strip())
         originals = parts[::2]
         steps = []
 
         def local_edit(source: str) -> str:
+            if settings._language not in ("en", "und"):
+                return source
             if settings.language and not settings.language.lower().startswith(("en", "english")):
                 return source
             style, strength = mode.value, intensity
@@ -82,7 +85,10 @@ class StandardHumanizePipeline:
             stats = style_profile(prose)
             score += 2 * len(stats["generic_phrases"])
             if profile:
-                score += min(3, abs(stats["average_sentence_words"] - profile["average_sentence_words"]) / 5)
+                actual = writing_profile([prose], language=settings._language)
+                score += min(3, abs(actual["average_sentence_words"] - profile["average_sentence_words"]) / 5)
+                score += min(1, abs(actual["short_sentence_percent"] - profile["short_sentence_percent"]) / 50)
+                score += min(1, abs(actual["contractions_per_100_words"] - profile["contractions_per_100_words"]) / 4)
             if settings.word_count:
                 target = settings.word_count * len(source.split()) / len(text.split())
                 score += min(4, 4 * abs(len(prose.split()) - target) / max(target, 1))
@@ -114,10 +120,17 @@ class StandardHumanizePipeline:
                             draft = polished
                     current = parts[2 * i]
                     if draft == current or draft == source:
+                        if i not in model_edits and (personal or mode == RewriteMode.PARAPHRASE):
+                            issues.append("Rephrase the unchanged passage using the requested style and sentence structure.")
                         continue
                     if calculate_grammar_score(draft)[1] > calculate_grammar_score(current)[1]:
                         issues.append("Fix grammar and incomplete sentences.")
                         continue
+                    if settings._language == "en" and len(source.split()) >= 12:
+                        similarity = semantic_similarity(source, draft)
+                        if similarity is not None and similarity < 50:
+                            issues.append("Restore the main point and supporting details in this paragraph.")
+                            continue
                     delta = cost(draft, source) - cost(current, source)
                     if delta <= (0.75 if i not in model_edits else -0.01):
                         parts[2 * i] = draft
@@ -131,7 +144,7 @@ class StandardHumanizePipeline:
             return " ".join(dict.fromkeys(issues))
 
         try:
-            options = {"settings": settings} if settings.model_dump(exclude_defaults=True) else {}
+            options = {"settings": settings} if settings._language != "und" or settings.model_dump(exclude_defaults=True) else {}
             raw = self.rewriter.rewrite(text, mode, level, preserve_markdown=preserve_markdown, **options)
         except Exception as error:
             logger.info("Using local plain-language edit (%s).", type(error).__name__)
@@ -142,7 +155,7 @@ class StandardHumanizePipeline:
         else:
             feedback = consider(raw, "First draft")
             for attempt in range(MAX_RETRIES):
-                if not feedback and (attempt or level != RewriteLevel.HEAVY):
+                if not feedback and (attempt or level < RewriteLevel.HEAVY):
                     break
                 system, user = build_naturalness_polish_prompt(
                     "".join(parts), text, mode, level, preserve_markdown, settings, feedback
@@ -155,7 +168,7 @@ class StandardHumanizePipeline:
                     logger.info("Keeping earlier edit (%s).", type(error).__name__)
                     break
                 feedback = consider(review, "Clarity review")
-            if not model_edits and notes is not None and "".join(parts) != text:
+            if not model_edits and notes is not None and "".join(parts).split() != text.split():
                 notes.append("The model draft offered no safe improvement over the local edit. The local edit was kept.")
 
         result = "".join(parts)
@@ -205,7 +218,7 @@ class StandardHumanizePipeline:
             edits = iter(revised)
             return render(lambda _: next(edits))
 
-        if level != RewriteLevel.LIGHT and mode != RewriteMode.PERSONAL:
+        if level != RewriteLevel.LIGHT and mode != RewriteMode.PERSONAL and not (settings and settings.keywords):
             text = _readable_paragraphs(text)
         return rewrite(text)
 

@@ -10,8 +10,9 @@ interface ModeSelectorProps {
 
 const UI_MODES: { value: RewriteMode; label: string; aliases: string[] }[] = [
   { value: 'standard', label: 'Standard', aliases: ['standard', 'native'] },
-  { value: 'fluency', label: 'Fluency', aliases: ['fluency', 'professional'] },
+  { value: 'fluency', label: 'Fluency', aliases: ['fluency'] },
   { value: 'natural', label: 'Natural', aliases: ['natural', 'casual'] },
+  { value: 'professional', label: 'Professional', aliases: ['professional'] },
   { value: 'academic', label: 'Academic', aliases: ['academic'] },
   { value: 'creative', label: 'Creative', aliases: ['creative', 'friendly'] },
 ];

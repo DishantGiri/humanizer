@@ -64,6 +64,7 @@ class RewriteMode(str, Enum):
     # Primary UI Modes
     ADVANCED = "advanced"
     PERSONAL = "personal"
+    PARAPHRASE = "paraphrase"
     SEO = "seo"
     STANDARD = "standard"
     FLUENCY = "fluency"
@@ -88,6 +89,7 @@ class RewriteMode(str, Enum):
 class RewriteLevel(int, Enum):
     LIGHT = 1       # Grammar fixes, small wording improvements
     MODERATE = 2    # Sentence restructuring, better transitions, reduced repetition
+    ULTRA = 4       # Reconstruct the passage from its ideas
     HEAVY = 3       # Significant restructuring, conversational flow, improved rhythm
 
 
@@ -95,6 +97,7 @@ class RewriteLevel(int, Enum):
 
 MODE_DESCRIPTIONS: dict[str, str] = {
     RewriteMode.ADVANCED: "Rebuild paragraphs around their main ideas",
+    RewriteMode.PARAPHRASE: "Restate the same claims in different words",
     RewriteMode.PERSONAL: "Match the author's writing samples",
     RewriteMode.SEO: "Keep search intent and protected keywords",
     RewriteMode.STANDARD: "Natural, idiomatic English as a native speaker would write",

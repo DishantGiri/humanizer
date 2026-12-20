@@ -4,6 +4,8 @@ import re
 
 # Keep literal spans out of prose edits, including quoted wording and citations.
 LITERAL = re.compile(
+    r'\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\(.+?\\\)|\\\[[\s\S]+?\\\]|'
+    r'\b[\w]+(?: *[+*/^−-] *[\w]+)* *= *[\w]+(?: *[+*/^−-] *[\w]+)*|'
     r'https?://[^\s<>"]*[^\s<>".,;!?)]|[\w.+-]+@[\w.-]+\.\w+|'
     r'"[^"\n]+"|“[^”\n]+”|‘[^’\n]+’|(?<!\w)\'[^\'\n]+\'(?!\w)|'
     r'\x60[^\x60\n]+\x60|\[[^\]\n]*\d[^\]\n]*\]|\([^()\n]*\d[^()\n]*\)|\bMDTOK\d+X\b'

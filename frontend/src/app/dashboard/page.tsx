@@ -39,6 +39,9 @@ import {
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import TextInput from '@/components/TextInput';
+import { CheckResults, QualityPanel, PreferencesPanel, ToolPicker, tools, type Tool } from '@/components/WritingTools';
+import WritingProfileEditor from '@/components/WritingProfileEditor';
+import './writing-tools.css';
 import ModeSelector from '@/components/ModeSelector';
 import LevelSelector from '@/components/LevelSelector';
 import { toast } from '@/components/Toast';
@@ -57,7 +60,8 @@ import {
 } from '@/lib/markdown';
 import { getAvatarInitial } from '@/lib/utils';
 import {
-  rewriteText,
+  rewriteText, analyzeText, runAICheck,
+  type Preferences, type TextStats, type AICheckReport,
   parseUploadedFile,
   getCurrentUser,
   getUserFromToken,
@@ -126,6 +130,13 @@ export default function DashboardPage() {
 
   // ── State ──────────────────────────────────────────────────────────────
 
+  const resultAnchor = useRef<HTMLDivElement>(null);
+  const [tool, setTool] = useState<Tool>('humanizer');
+  const [preferences, setPreferences] = useState<Preferences>({});
+  const [profileReady, setProfileReady] = useState(false);
+  const [checkStats, setCheckStats] = useState<TextStats | null>(null);
+  const [checkReport, setCheckReport] = useState<AICheckReport | null>(null);
+  const checking = tool === 'grammar' || tool === 'detector';
   const [inputText, updateInputText] = useState('');
   const [outputText, setOutputText] = useState('');
   const [mode, setMode] = useState<RewriteMode>('standard');
@@ -394,10 +405,30 @@ export default function DashboardPage() {
     }
   };
 
-  const setInputText = (text: string) => {
-    updateInputText(text);
+  const resetResults = () => {
+    setCheckStats(null);
+    setCheckReport(null);
+    setError(null);
     setResult(null);
     setOutputText('');
+  };
+
+  const setInputText = (text: string) => {
+    updateInputText(text);
+    resetResults();
+  };
+
+  useEffect(() => {
+    if (!loading && (checkStats || result)) {
+      resultAnchor.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
+  }, [loading, checkStats, result]);
+
+  const handleToolChange = (next: Tool) => {
+    if (loading || tool === next) return;
+    setTool(next);
+    setProfileReady(false);
+    resetResults();
   };
 
   const handleModeChange = (newMode: RewriteMode) => {
@@ -419,21 +450,37 @@ export default function DashboardPage() {
     }
 
     const currentWordCount = inputText.trim().split(/\s+/).filter(Boolean).length;
-    if (currentWordCount < 40) {
+    if (!checking && currentWordCount < 40) {
       toast.danger('Text must be at least 40 words.');
       return;
     }
 
+    if (!checking && preferences.word_count != null && (!Number.isInteger(preferences.word_count) ||
+        preferences.word_count < 1 || preferences.word_count > 5000)) {
+      toast.danger('Use a whole number between 1 and 5,000 for the target word count.');
+      return;
+    }
     setLoading(true);
-    setResult(null);
-    setOutputText('');
-    setError(null);
+    resetResults();
     setIsLimitError(false);
 
     try {
+      if (checking) {
+        const [stats, report] = await Promise.all([
+          analyzeText(inputText),
+          tool === 'detector' ? runAICheck(inputText, token) : Promise.resolve(null),
+        ]);
+        setCheckStats(stats);
+        setCheckReport(report);
+        return;
+      }
       const preserveMarkdown = isMarkdownUpload || detectMarkdown(inputText);
       const response = await rewriteText(
-        { text: inputText, mode, level, preserve_markdown: preserveMarkdown },
+        {
+          ...preferences, text: inputText, level, preserve_markdown: preserveMarkdown,
+          mode: tool === 'humanizer' ? mode : tool === 'personal' ? 'personal' : 'paraphrase',
+          use_profile: tool === 'personal',
+        },
         token,
       );
       setOutputText(response.rewritten);
@@ -548,11 +595,6 @@ export default function DashboardPage() {
     setIsMarkdownUpload(false);
     setInputViewMode('edit');
   };
-
-  const report = result?.ai_check;
-  const scoreFraction = report?.max_score ? report.overall_score / report.max_score : 0;
-  const verdictColor = report?.verdict === 'Human' ? '#10b981'
-    : report?.verdict === 'AI' ? '#f87171' : 'var(--accent-amber)';
 
   // Render seamless skeleton matching layout while verifying auth on refresh
   if (authChecking) {
@@ -875,18 +917,26 @@ export default function DashboardPage() {
             <AdminView user={user} token={token} />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
+              <div inert={loading}>
+                <ToolPicker active={tool} onChange={handleToolChange} />
+              </div>
               <div className="content-header">
-                <h2 className="content-title">AI Content Humanizer</h2>
-                <p className="content-subtitle">Paste your AI-generated text below and humanize it.</p>
+                <h2 className="content-title">{tools[tool].title}</h2>
+                <p className="content-subtitle">{tools[tool].description}</p>
               </div>
 
-              {/* Mode Bar Selector */}
-              <div className="controls-bar-row" inert={loading}>
-                <ModeSelector value={mode} onChange={handleModeChange} />
-                <LevelSelector value={level} onChange={handleLevelChange} />
+              <div className="writing-options" hidden={checking} inert={loading}>
+                {tool === 'personal' && token && (
+                  <WritingProfileEditor token={token} onReady={setProfileReady} />
+                )}
+                <div className="controls-bar-row">
+                  {tool === 'humanizer' && <ModeSelector value={mode} onChange={handleModeChange} />}
+                  <LevelSelector value={level} onChange={handleLevelChange} />
+                </div>
+                <PreferencesPanel value={preferences} onChange={p => { setPreferences(p); resetResults(); }} />
               </div>
 
-              <div className="content-grid">
+              <div className="content-grid writing-grid">
                 {/* Left Column: Input and output panels */}
                 <div className="content-column-left">
 
@@ -991,7 +1041,7 @@ export default function DashboardPage() {
                       value={inputText}
                       onChange={setInputText}
                       onPaste={handleInputPaste}
-                      placeholder="Paste or upload your AI-generated text or Markdown here (.docx, .pdf, .txt, .md supported)..."
+                      placeholder={checking ? "Paste the text you want to check…" : "Paste your draft here or upload a document…"}
                     />
                   )}
 
@@ -1017,7 +1067,7 @@ export default function DashboardPage() {
                     <div className="counter-chips">
                       {(() => {
                         const inputWords = inputText.trim() ? inputText.trim().split(/\s+/).filter(Boolean).length : 0;
-                        const isUnderMin = inputWords > 0 && inputWords < 40;
+                        const isUnderMin = !checking && inputWords > 0 && inputWords < 40;
                         return (
                           <span
                             className={`chip ${isUnderMin ? 'chip--warning' : ''}`}
@@ -1035,31 +1085,34 @@ export default function DashboardPage() {
                         id="rewrite-button"
                         type="button"
                         className="action-btn-solid"
-                        disabled={loading || fileParsing || !inputText.trim()}
+                        disabled={loading || fileParsing || !inputText.trim() || (tool === 'personal' && !profileReady)}
                         onClick={handleRewrite}
-                        aria-label="Humanize text"
+                        aria-label={tools[tool].action}
                       >
                         {loading ? (
                           <Loader2 size={15} className="spinner-animate" />
                         ) : (
                           <Sparkles size={14} />
                         )}
-                        {loading ? 'Humanizing...' : 'Humanize Text'}
+                        {loading ? 'Working…' : tools[tool].action}
                       </button>
                     </div>
                   </div>
                 </div>
 
+                {(checkStats || result) && <div ref={resultAnchor} style={{ scrollMarginTop: '90px' }} />}
                 {/* Output / Loading Area */}
                 {loading && (
                   <div className="card text-panel-box text-panel-box--loading" style={{ padding: 0, overflow: 'hidden' }}>
                     <LottieLoader
-                      message="Humanizing AI text..."
+                      message={checking ? 'Checking your draft…' : 'Editing your draft…'}
                       size={130}
                       fullScreen={false}
                     />
                   </div>
                 )}
+
+                {checkStats && !loading && <CheckResults stats={checkStats} report={checkReport} />}
 
                 {outputText && !loading && (
                   <div className="card text-panel-box text-panel-box--output animate-fadeIn">
@@ -1238,214 +1291,8 @@ export default function DashboardPage() {
                 )}
               </div>
 
-              {/* Right Column: Quality Analysis Sidebar */}
-              <div className="content-column-right">
-                <div className="card analysis-sidebar-card" style={{
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--border-subtle)',
-                  borderRadius: '16px',
-                  padding: '24px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '24px'
-                }}>
-                  {/* Card Header */}
-                  <div style={{
-                    borderBottom: '1px solid var(--border-subtle)',
-                    paddingBottom: '16px'
-                  }}>
-                    <h3 style={{
-                      margin: 0,
-                      fontSize: '1.05rem',
-                      fontWeight: 700,
-                      color: 'var(--text-primary)',
-                      fontFamily: 'var(--font-heading)'
-                    }}>
-                      Quality Analysis
-                    </h3>
-                  </div>
-
-                  {/* Center Circular Chart */}
-                  <div style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: '18px',
-                    padding: '8px 0'
-                  }}>
-                    <div style={{
-                      position: 'relative',
-                      width: '148px',
-                      height: '148px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}>
-                      <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%', transform: 'rotate(-90deg)' }}>
-                        <circle
-                          cx="50"
-                          cy="50"
-                          r="40"
-                          strokeWidth="7"
-                          stroke="var(--border-subtle)"
-                          fill="transparent"
-                        />
-                        <circle
-                          cx="50"
-                          cy="50"
-                          r="40"
-                          strokeWidth="7"
-                          stroke={loading ? "var(--accent-blue)" : report ? verdictColor : "var(--border-subtle)"}
-                          fill="transparent"
-                          strokeDasharray={251.2}
-                          strokeDashoffset={loading ? 100 : 251.2 * (1 - scoreFraction)}
-                          strokeLinecap="round"
-                          className={loading ? "spinner-animate" : ""}
-                          style={{ transition: 'stroke-dashoffset 0.6s ease', transformOrigin: 'center' }}
-                        />
-                      </svg>
-                      <div style={{
-                        position: 'absolute',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                      }}>
-                        <span style={{ fontSize: '2.1rem', fontWeight: 800, color: 'var(--text-primary)', lineHeight: 1 }}>
-                          {report ? `${report.overall_score}/${report.max_score}` : '—'}
-                        </span>
-                        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-tertiary)', letterSpacing: '1px', marginTop: '4px' }}>
-                          {loading ? 'ANALYZING' : 'AI SIGNALS'}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Pill Badge */}
-                    <div style={{
-                      background: 'var(--bg-secondary)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: '20px',
-                      padding: '6px 20px',
-                      color: loading ? 'var(--accent-blue)' : report ? verdictColor : 'var(--text-tertiary)',
-                      fontWeight: 700,
-                      fontSize: '0.75rem',
-                      letterSpacing: '1px',
-                      textTransform: 'uppercase',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}>
-                      {loading ? (
-                        <>
-                          <Loader2 size={12} className="spinner-animate" />
-                          ANALYZING...
-                        </>
-                      ) : result ? (
-                        report?.verdict ?? 'Assessment unavailable'
-                      ) : (
-                        'READY TO ANALYZE'
-                      )}
-                    </div>
-                    <p style={{ margin: 0, fontSize: '0.84rem', lineHeight: 1.5, color: 'var(--text-secondary)', textAlign: 'center' }}>
-                      Higher scores mean more AI-like writing patterns. This built-in check can’t determine authorship.
-                    </p>
-                  </div>
-
-                  {/* Metrics List with Dividers */}
-                  <div style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    marginTop: '4px'
-                  }}>
-                    {/* Word changes */}
-                    <div style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '14px 0',
-                      borderTop: '1px solid var(--border-subtle)'
-                    }}>
-                      <span style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-                        Word changes
-                      </span>
-                      <span style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                        {result?.changes.total_changes ?? '—'}
-                      </span>
-                    </div>
-
-                    {/* Row 2: Readability */}
-                    <div style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '14px 0',
-                      borderTop: '1px solid var(--border-subtle)'
-                    }}>
-                      <span style={{
-                        fontSize: '0.9rem',
-                        color: 'var(--text-secondary)',
-                        fontWeight: 500,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px'
-                      }}>
-                        Readability
-                        <span
-                          title="Flesch Reading Ease Index (0-100 scale):\n• 90-100: Very Easy (5th Grade)\n• 60-69: Standard (8th-9th Grade)\n• 30-49: Difficult (College level)\n• 0-29: Very Difficult (Academic level)"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            width: '14px',
-                            height: '14px',
-                            borderRadius: '50%',
-                            background: 'rgba(255, 255, 255, 0.1)',
-                            fontSize: '0.68rem',
-                            cursor: 'help',
-                            color: 'var(--text-tertiary)'
-                          }}
-                        >
-                          ?
-                        </span>
-                      </span>
-                      <span style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                        {loading
-                          ? '--'
-                          : result
-                          ? `${Math.round(result.rewritten_stats.readability_score)}% (${result.rewritten_stats.readability_grade ?? 'Standard'})`
-                          : '0%'}
-                      </span>
-                    </div>
-
-                    {/* Row 3: Grammar */}
-                    <div style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '14px 0',
-                      borderTop: '1px solid var(--border-subtle)'
-                    }}>
-                      <span style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-                        Grammar
-                      </span>
-                      <span style={{
-                        fontSize: '0.95rem',
-                        fontWeight: 700,
-                        color: loading
-                          ? 'var(--text-primary)'
-                          : !result
-                          ? 'var(--text-primary)'
-                          : (result.rewritten_stats.grammar_score ?? 100) >= 88
-                          ? '#10b981'
-                          : (result.rewritten_stats.grammar_score ?? 100) >= 70
-                          ? '#f59e0b'
-                          : '#f43f5e'
-                      }}>
-                        {loading ? '--%' : result ? `${Math.round(result.rewritten_stats.grammar_score ?? 100)}%` : '0%'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+              <div className="content-column-right writing-report">
+                <QualityPanel result={result} check={checkStats} loading={loading} />
               </div>
             </div>
           </div>

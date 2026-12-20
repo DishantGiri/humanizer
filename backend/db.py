@@ -118,6 +118,13 @@ def init_db():
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
                 """,
                 """
+                CREATE TABLE IF NOT EXISTS writing_profiles (
+                    user_id VARCHAR(64) PRIMARY KEY,
+                    profile_json TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                """,
+                """
                 CREATE TABLE IF NOT EXISTS reset_codes (
                     id VARCHAR(64) PRIMARY KEY,
                     email VARCHAR(255) NOT NULL,
@@ -265,6 +272,13 @@ def init_db():
                         avatar_url TEXT,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
+                """)
+                cursor.execute("""
+                CREATE TABLE IF NOT EXISTS writing_profiles (
+                    user_id VARCHAR(64) PRIMARY KEY,
+                    profile_json TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
                 """)
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS reset_codes (

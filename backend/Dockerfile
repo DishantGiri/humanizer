@@ -16,6 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+ENV FASTEMBED_CACHE_PATH=/app/.embeddings
+COPY similarity.py .
+RUN python similarity.py
+
 # Copy application files
 COPY . .
 
