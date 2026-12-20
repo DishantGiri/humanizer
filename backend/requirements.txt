@@ -8,6 +8,7 @@ language-tool-python
 rapidfuzz
 redis
 pydantic
+numpy
 email-validator
 PyJWT
 pymysql

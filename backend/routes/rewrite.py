@@ -1,33 +1,72 @@
 """
-API routes for the rewrite pipeline with MySQL history logging and 10-humanization limit enforcement.
+API routes for the rewrite pipeline, linguistic/quality analysis, streaming progress,
+background jobs, and individual sentence alternatives.
 """
 
-import uuid
-import logging
-from typing import Optional
 import io
+import json
+import logging
+import queue
+import threading
+import uuid
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, Header, Depends, UploadFile, File
-from pydantic import BaseModel, Field
+from typing import Any, Optional
 
-from config import RewriteMode, RewriteLevel, MAX_INPUT_LENGTH, MIN_INPUT_WORDS
-from analyzer import analyze
-from utils import count_changes, compute_reading_time, sanitize_input, compute_word_diff
-from rewrite_quality import consistency_issue
-from writing import WritingSettings, keyword_count, detect_language, profile_comparison
-from routes.profiles import saved_profile
-from db import execute_query, fetch_all, fetch_one
-from routes.auth import get_optional_user_from_token, get_current_user_from_token, UserResponse
-from cache_limiter import get_cached_rewrite, set_cached_rewrite, is_rate_limited
-from similarity import calculate_similarity_metrics
-from nlp_analyzer import analyze_text_nlp
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field, model_validator
+
 from ai_checker import AICheckEngine
+from analyzer import analyze
+from cache_limiter import get_cached_rewrite, is_rate_limited, set_cached_rewrite
+from config import MAX_INPUT_LENGTH, MIN_INPUT_WORDS, RewriteLevel, RewriteMode
+from db import execute_query, fetch_all, fetch_one
 from humanize_pipeline import get_standard_pipeline
 from markdown_handler import has_markdown_syntax
+from nlp_analyzer import analyze_text_nlp
+from rewriter import TextRewriter, generation_budget, get_token_usage
+from rewrite_quality import consistency_issue
+from routes.auth import UserResponse, get_current_user_from_token, get_optional_user_from_token
+from routes.profiles import saved_profile
+from services.document_processor import (
+    JobCancelledError,
+    cancel_job,
+    create_job,
+    get_job,
+    get_memory_snapshot,
+    update_job,
+)
+from services.quality_analyzer import build_quality_analysis
+from services.readability_analyzer import count_prose_words
+from utils import compute_reading_time, compute_word_diff, count_changes, sanitize_input
+from writing import WritingSettings, detect_language, keyword_count, profile_comparison
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["rewrite"])
+
+_INTENSITY_NAME_TO_LEVEL: dict[str, RewriteLevel] = {
+    "light": RewriteLevel.LIGHT,
+    "1": RewriteLevel.LIGHT,
+    "moderate": RewriteLevel.MODERATE,
+    "balanced": RewriteLevel.MODERATE,
+    "medium": RewriteLevel.MODERATE,
+    "2": RewriteLevel.MODERATE,
+    "heavy": RewriteLevel.HEAVY,
+    "strong": RewriteLevel.HEAVY,
+    "advanced": RewriteLevel.HEAVY,
+    "3": RewriteLevel.HEAVY,
+    "ultra": RewriteLevel.ULTRA,
+    "4": RewriteLevel.ULTRA,
+}
+
+_LEVEL_TO_INTENSITY_NAME: dict[int, str] = {
+    1: "light",
+    2: "moderate",
+    3: "heavy",
+    4: "ultra",
+}
+
 
 # ── Models ──────────────────────────────────────────────────────────────────
 
@@ -35,14 +74,52 @@ class RewriteRequest(WritingSettings):
     text: str = Field(..., min_length=1, description="The text to rewrite")
     mode: RewriteMode = Field(default=RewriteMode.STANDARD, description="Rewrite style mode")
     level: RewriteLevel = Field(default=RewriteLevel.MODERATE, description="Rewrite intensity level (1-4)")
+    intensity: Optional[str] = Field(default=None, description="Optional intensity alias (light, moderate, heavy, ultra)")
     preserve_markdown: Optional[bool] = Field(
         default=None,
         description="Preserve Markdown structure and keep headings/tables verbatim. Auto-detected if omitted.",
     )
+    request_id: Optional[str] = Field(default=None, description="Optional client request ID for cancellation")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_mode_and_intensity(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        updated = dict(data)
+        if isinstance(updated.get("mode"), str):
+            updated["mode"] = updated["mode"].strip().lower()
+        raw_intensity = updated.get("intensity")
+        if raw_intensity is not None and "level" not in updated:
+            mapped = _INTENSITY_NAME_TO_LEVEL.get(str(raw_intensity).strip().lower())
+            if mapped is not None:
+                updated["level"] = mapped
+        elif isinstance(updated.get("level"), str):
+            mapped = _INTENSITY_NAME_TO_LEVEL.get(updated["level"].strip().lower())
+            if mapped is not None:
+                updated["level"] = mapped
+        return updated
 
 
 class AnalyzeRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH, description="The text to analyze")
+
+
+class AnalyzePairRequest(BaseModel):
+    original_text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH)
+    rewritten_text: str = Field(..., min_length=1, max_length=MAX_INPUT_LENGTH)
+    mode: RewriteMode = Field(default=RewriteMode.STANDARD)
+    level: RewriteLevel = Field(default=RewriteLevel.MODERATE)
+    preserve_markdown: Optional[bool] = None
+
+
+class SentenceRewriteRequest(BaseModel):
+    sentence: str = Field(..., min_length=2, max_length=2000)
+    context: str = Field(default="", max_length=4000)
+    mode: RewriteMode = Field(default=RewriteMode.STANDARD)
+    level: RewriteLevel = Field(default=RewriteLevel.MODERATE)
+    count: int = Field(default=3, ge=1, le=5)
+    keywords: list[str] = Field(default_factory=list, max_length=20)
 
 
 class AICheckRequest(BaseModel):
@@ -71,7 +148,22 @@ class FileParseResponse(BaseModel):
     character_count: int
 
 
+class AnalysisEnvelope(BaseModel):
+    before: dict
+    after: dict
+    semantic_similarity: Optional[float] = None
+    changed_sentences: Optional[int] = None
+    preserved_entities: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
 class RewriteResponse(BaseModel):
+    document_id: str
+    original_text: str
+    rewritten_text: str
+    mode: str
+    intensity: str
+    analysis: AnalysisEnvelope
     rewritten: str
     original_stats: dict
     rewritten_stats: dict
@@ -88,173 +180,71 @@ class RewriteResponse(BaseModel):
     nlp_analysis: Optional[dict] = None
     ai_check: Optional[dict] = None
     word_diff: list[dict]
+    sentence_changes: list[dict] = Field(default_factory=list)
+    paragraph_changes: list[dict] = Field(default_factory=list)
+    token_usage: Optional[dict] = None
     is_markdown: bool = False
 
 
-# ── Endpoints ───────────────────────────────────────────────────────────────
+# ── Helpers ─────────────────────────────────────────────────────────────────
 
-@router.post("/analyze")
-def analyze_text(request: AnalyzeRequest):
-    if not request.text.strip():
-        raise HTTPException(422, "Enter some text to analyze.")
-    return {**analyze(request.text).to_dict(), "detected_language": detect_language(request.text)}
+def _extract_document_title(text: str) -> tuple[Optional[str], str]:
+    if not text:
+        return None, text
+    lines = [l.strip() for l in text.strip().split("\n") if l.strip()]
+    if not lines:
+        return None, text
+    first_line = lines[0]
+    words = first_line.split()
+    is_title = False
+    if first_line.startswith(("#", "Title:", "TITLE:", "Heading:", "HEADING:")):
+        is_title = True
+    elif len(words) <= 12 and not any(punct in first_line for punct in (".", "!", "?", ";", ":")):
+        is_title = True
 
-
-@router.post("/ai-check")
-async def run_ai_check(request: AICheckRequest):
-    """
-    Forensic AI detection endpoint implementing Signals A through I (0 to 27 points).
-    """
-    if not request.text.strip():
-        raise HTTPException(422, "Enter some text to analyze.")
-    report = AICheckEngine.analyze(request.text)
-    return report.to_dict()
-
-@router.post("/parse-file", response_model=FileParseResponse)
-async def parse_uploaded_file(
-    file: UploadFile = File(...),
-    authorization: Optional[str] = Header(None)
-):
-    """
-    Extracts plain text from uploaded .docx, .pdf, .txt, or .md files.
-    """
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="No file was uploaded.")
-
-    filename_lower = file.filename.lower()
-    content = await file.read()
-
-    if not content:
-        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
-
-    if len(content) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File size exceeds the 15MB maximum limit.")
-
-    extracted_text = ""
-
-    if filename_lower.endswith(('.txt', '.md', '.markdown', '.rtf', '.csv', '.json')):
-        try:
-            extracted_text = content.decode('utf-8')
-        except UnicodeDecodeError:
-            try:
-                extracted_text = content.decode('latin-1')
-            except Exception:
-                raise HTTPException(status_code=400, detail="Unable to decode text file. Please ensure it is saved in UTF-8 format.")
-
-    elif filename_lower.endswith('.docx'):
-        try:
-            import docx
-            doc = docx.Document(io.BytesIO(content))
-            paras = [p.text for p in doc.paragraphs if p.text.strip()]
-            for table in doc.tables:
-                for row in table.rows:
-                    row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
-                    if row_text:
-                        paras.append(row_text)
-            extracted_text = "\n\n".join(paras)
-        except Exception as e:
-            logger.error("Failed to parse docx: %s", e)
-            raise HTTPException(status_code=400, detail="Could not read Word document (.docx). The file may be password protected or corrupted.")
-
-    elif filename_lower.endswith('.pdf'):
-        try:
-            import pypdf
-            reader = pypdf.PdfReader(io.BytesIO(content))
-            pages_text = []
-            for page in reader.pages:
-                page_t = page.extract_text()
-                if page_t and page_t.strip():
-                    pages_text.append(page_t.strip())
-            extracted_text = "\n\n".join(pages_text)
-        except Exception as e:
-            logger.error("Failed to parse pdf: %s", e)
-            raise HTTPException(status_code=400, detail="Could not read PDF document. The file may be scanned images, password protected, or corrupted.")
-
-    else:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported file format. Please upload a .docx, .pdf, .txt, or .md file."
-        )
-
-    clean_extracted = extracted_text.strip()
-    if not clean_extracted:
-        raise HTTPException(
-            status_code=400,
-            detail="No readable text could be extracted from the uploaded document."
-        )
-
-    words = len(clean_extracted.split())
-    return FileParseResponse(
-        filename=file.filename,
-        text=clean_extracted,
-        word_count=words,
-        character_count=len(clean_extracted)
-    )
+    if is_title and len(lines) > 1:
+        title = first_line
+        body_start_idx = text.find(first_line) + len(first_line)
+        body_text = text[body_start_idx:].strip()
+        return title, body_text
+    return None, text
 
 
-@router.post("/rewrite", response_model=RewriteResponse)
-def rewrite_text(
-    request: RewriteRequest,
-    authorization: Optional[str] = Header(None)
-):
-    """
-    Main rewrite endpoint. Enforces 10 free humanization usage limits for free tier accounts.
-    """
-    user = get_optional_user_from_token(authorization)
+def _prepare_rewrite_context(request: RewriteRequest, user: Optional[UserResponse]):
     user_id_str = user.id if user else "anonymous"
 
-    # Step A: Rate limiting check (Redis sliding window)
     if is_rate_limited(user_id_str, limit=30, window_seconds=60):
         raise HTTPException(
             status_code=429,
-            detail="Rate limit exceeded. Please wait a minute before making more rewrite requests."
+            detail="Rate limit exceeded. Please wait a minute before making more rewrite requests.",
         )
 
-    # Plan Limits Config (Humanizations per day)
     plan_limits = {
-        'free': {'max_words': 400, 'max_usage': 10},
-        'starter': {'max_words': 1000, 'max_usage': 30},
-        'plus': {'max_words': 1000, 'max_usage': 30},
-        'pro': {'max_words': 2500, 'max_usage': 80},
-        'enterprise': {'max_words': 5000, 'max_usage': 250},
+        "free": {"max_words": 400, "max_usage": 10},
+        "starter": {"max_words": 1000, "max_usage": 30},
+        "plus": {"max_words": 1000, "max_usage": 30},
+        "pro": {"max_words": 2500, "max_usage": 80},
+        "enterprise": {"max_words": 5000, "max_usage": 250},
     }
 
-    user_plan = user.plan if (user and hasattr(user, 'plan') and user.plan) else 'free'
-    cfg = plan_limits.get(user_plan, plan_limits['free'])
+    user_plan = user.plan if (user and hasattr(user, "plan") and user.plan) else "free"
+    cfg = plan_limits.get(user_plan, plan_limits["free"])
 
-    # Enforce Daily Usage Limits (reset every 24h)
     daily_usage_count = 0
     if user:
-        today_start = datetime.utcnow().strftime('%Y-%m-%d 00:00:00')
+        today_start = datetime.utcnow().strftime("%Y-%m-%d 00:00:00")
         daily_usage_row = fetch_one(
             "SELECT COUNT(*) as cnt FROM history WHERE user_id = ? AND created_at >= ?",
-            (user.id, today_start)
+            (user.id, today_start),
         )
-        daily_usage_count = daily_usage_row["cnt"] if (daily_usage_row and "cnt" in daily_usage_row) else user.usage_count
+        daily_usage_count = (
+            daily_usage_row["cnt"] if (daily_usage_row and "cnt" in daily_usage_row) else user.usage_count
+        )
 
-    if user and daily_usage_count >= cfg['max_usage']:
+    if user and daily_usage_count >= cfg["max_usage"]:
         raise HTTPException(
             status_code=403,
-            detail=f"{user_plan.capitalize()} plan limit reached ({cfg['max_usage']} humanizations per day used). Please upgrade your plan to continue or try again tomorrow."
-        )
-
-    # Enforce Word Count Limits
-    input_word_count = len(request.text.strip().split())
-    if input_word_count < MIN_INPUT_WORDS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Text must be at least {MIN_INPUT_WORDS} words."
-        )
-    if input_word_count > cfg['max_words']:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Your {user_plan.capitalize()} plan allows up to {cfg['max_words']} words per input. This text has {input_word_count} words. Please upgrade to a higher plan for larger word limits."
-        )
-
-    if len(request.text) > MAX_INPUT_LENGTH:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Input text exceeds maximum absolute length of {MAX_INPUT_LENGTH} characters."
+            detail=f"{user_plan.capitalize()} plan limit reached ({cfg['max_usage']} humanizations per day used). Please upgrade your plan to continue or try again tomorrow.",
         )
 
     is_markdown = (
@@ -263,39 +253,34 @@ def rewrite_text(
         else has_markdown_syntax(request.text)
     )
 
+    input_word_count = count_prose_words(request.text, is_markdown=is_markdown)
+    if input_word_count < MIN_INPUT_WORDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Text must be at least {MIN_INPUT_WORDS} words.",
+        )
+    if input_word_count > cfg["max_words"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Your {user_plan.capitalize()} plan allows up to {cfg['max_words']} words per input. This text has {input_word_count} words. Please upgrade to a higher plan for larger word limits.",
+        )
+
+    if len(request.text) > MAX_INPUT_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Input text exceeds maximum absolute length of {MAX_INPUT_LENGTH} characters.",
+        )
+
     if is_markdown:
         clean_text = request.text.replace("\r\n", "\n").replace("\r", "\n").strip()
         if not clean_text:
             raise HTTPException(status_code=400, detail="Input text is empty after sanitization.")
         doc_title, text_body = None, clean_text
     else:
-        # Compare the rewrite with the user's actual wording and punctuation.
         clean_text = sanitize_input(request.text.replace("\r\n", "\n").replace("\r", "\n"))
         if not clean_text:
             raise HTTPException(status_code=400, detail="Input text is empty after sanitization.")
-
-        def extract_document_title(text: str) -> tuple[Optional[str], str]:
-            if not text:
-                return None, text
-            lines = [l.strip() for l in text.strip().split('\n') if l.strip()]
-            if not lines:
-                return None, text
-            first_line = lines[0]
-            words = first_line.split()
-            is_title = False
-            if first_line.startswith(('#', 'Title:', 'TITLE:', 'Heading:', 'HEADING:')):
-                is_title = True
-            elif len(words) <= 12 and not any(punct in first_line for punct in ('.', '!', '?', ';', ':')):
-                is_title = True
-
-            if is_title and len(lines) > 1:
-                title = first_line
-                body_start_idx = text.find(first_line) + len(first_line)
-                body_text = text[body_start_idx:].strip()
-                return title, body_text
-            return None, text
-
-        doc_title, text_body = extract_document_title(clean_text)
+        doc_title, text_body = _extract_document_title(clean_text)
 
     settings = WritingSettings.model_validate(request.model_dump(include=set(WritingSettings.model_fields)))
     settings._language = detect_language(clean_text)
@@ -310,48 +295,71 @@ def rewrite_text(
             raise HTTPException(422, "Add a writing sample or choose your saved profile.")
     elif settings.writing_samples or settings.use_profile:
         raise HTTPException(422, "Choose Write Like Me to use a personal profile.")
+
     if any(not keyword_count(clean_text, word) for word in settings.keywords):
         raise HTTPException(422, "Each protected keyword must appear in the original with the same capitalization.")
 
-    custom = bool(settings.model_dump(exclude_defaults=True))
-    notes = []
-    cache_mode = f"voice-v5:{request.mode.value}" + (":md" if is_markdown else "")
+    return is_markdown, clean_text, doc_title, text_body, settings
 
-    # Step B: Check Redis cache
-    cached_output = None if custom else get_cached_rewrite(clean_text, cache_mode, request.level.value)
+
+def _execute_rewrite_pipeline(
+    request: RewriteRequest,
+    user: Optional[UserResponse],
+    on_progress=None,
+    job_id: Optional[str] = None,
+) -> RewriteResponse:
+    is_markdown, clean_text, doc_title, text_body, settings = _prepare_rewrite_context(request, user)
+    document_id = job_id or request.request_id or str(uuid.uuid4())
+    custom = bool(settings.model_dump(exclude_defaults=True))
+    notes: list[str] = []
+    level_val = int(request.level)
+    cache_mode = f"voice-v6:{request.mode.value}:lvl{level_val}" + (":md" if is_markdown else "")
+
+    cached_output = None if custom else get_cached_rewrite(clean_text, cache_mode, level_val)
+    token_usage: Optional[dict] = None
     if cached_output:
-        logger.info("Serving rewrite from Redis cache.")
+        logger.info("Serving rewrite from cache.")
         rewritten = cached_output
+        if on_progress:
+            on_progress(7, "Loaded cached completion")
     else:
         try:
             pipeline = get_standard_pipeline()
             target_text = text_body if doc_title else clean_text
 
-            rewritten = pipeline.process(
-                target_text,
-                mode=request.mode,
-                level=request.level,
-                target_lang="en",
-                preserve_markdown=is_markdown,
-                settings=settings, notes=notes,
-            )
+            chain_kwargs: dict[str, Any] = {
+                "mode": request.mode,
+                "level": request.level,
+                "target_lang": "en",
+                "preserve_markdown": is_markdown,
+                "settings": settings,
+                "notes": notes,
+            }
+            if job_id or request.request_id:
+                chain_kwargs["job_id"] = job_id or request.request_id
+            if on_progress is not None:
+                chain_kwargs["on_progress"] = on_progress
 
-            # Re-attach document title if present
+            rewritten = pipeline.process(target_text, **chain_kwargs)
+            token_usage = get_token_usage()
+
             if doc_title:
                 rewritten = f"{doc_title}\n\n{rewritten}"
 
             if settings.changed_keyword(clean_text, rewritten):
                 rewritten = clean_text
                 notes.append("The original was kept because a protected keyword changed.")
+        except JobCancelledError:
+            raise HTTPException(status_code=499, detail="Request cancelled.")
         except Exception as e:
-            logger.error("Rewrite error: %s", e)
+            logger.error("Rewrite error (%s)", type(e).__name__)
             raise HTTPException(
                 status_code=500,
-                detail="Text humanization service is temporarily busy. Please try again in a few seconds."
+                detail="Text humanization service is temporarily busy. Please try again in a few seconds.",
             )
 
-    # Validate the assembled document, including titles, Markdown and cached text.
-    issue = consistency_issue(clean_text, rewritten)
+    allow_reorder = level_val >= RewriteLevel.HEAVY or request.mode == RewriteMode.ADVANCED
+    issue = consistency_issue(clean_text, rewritten, allow_reorder=allow_reorder)
     if issue:
         rewritten = clean_text
         notes.append("The draft failed a consistency check. The original text is shown.")
@@ -359,49 +367,73 @@ def rewrite_text(
     if not changed:
         notes.append("No wording changed. This request did not count toward your daily limit.")
 
-    # Step C: RapidFuzz & SentenceTransformers Similarity Metrics
-    sim_metrics = calculate_similarity_metrics(clean_text, rewritten, english=settings._language == "en")
-
-    # Step D: spaCy NLP Analysis
+    # Authoritative analysis strictly on the actual completed rewritten text
+    qa = build_quality_analysis(
+        clean_text,
+        rewritten,
+        mode=request.mode,
+        level=request.level,
+        is_markdown=is_markdown,
+        english=(settings._language == "en"),
+        extra_warnings=[issue] if issue else None,
+    )
+    sim_metrics = qa["similarity_metrics"]
     nlp_data = analyze_text_nlp(rewritten)
 
-    meaning_preserved = issue is None and sim_metrics["meaning_preservation_score"] >= 50
+    meaning_preserved = issue is None and qa["meaning_preserved"]
     meaning_reason = issue or (
         "Local consistency and text similarity checks passed. Review important facts."
-        if meaning_preserved else "Low text similarity. Compare the rewrite with the original."
+        if meaning_preserved
+        else "Low text similarity or missing entities. Compare the rewrite with the original."
     )
 
-    # Step E: Textstat, word diff stats & forensic AI-check
-    original_stats = analyze(clean_text)
-    rewritten_stats = analyze(rewritten)
+    original_stats = qa["before"]
+    rewritten_stats = qa["after"]
     changes = count_changes(clean_text, rewritten)
     reading_time = compute_reading_time(rewritten)
     word_diff = compute_word_diff(clean_text, rewritten)
-    ai_check_data = AICheckEngine.analyze(rewritten).to_dict()
+    ai_check_data = qa["ai_check"]
 
     if changed and meaning_preserved and not (cached_output or custom or notes):
-        set_cached_rewrite(clean_text, cache_mode, request.level.value, rewritten)
+        set_cached_rewrite(clean_text, cache_mode, level_val, rewritten)
 
-    # Do not spend a daily rewrite on unchanged or rejected text.
     if user and changed:
         q_inc = "UPDATE users SET usage_count = usage_count + 1 WHERE id = ?"
         execute_query(q_inc, (user.id,))
-        
+
         hist_id = str(uuid.uuid4())
-        word_cnt = rewritten_stats.word_count
-        created_at = datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
-        
+        word_cnt = rewritten_stats["word_count"]
+        created_at = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
         q_hist = """
             INSERT INTO history (id, user_id, original_text, rewritten_text, mode, level, word_count, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """
-        execute_query(q_hist, (hist_id, user.id, clean_text, rewritten, request.mode.value, int(request.level), word_cnt, created_at))
+        execute_query(
+            q_hist,
+            (hist_id, user.id, clean_text, rewritten, request.mode.value, level_val, word_cnt, created_at),
+        )
 
     author = settings.author_profile()
+    intensity_label = _LEVEL_TO_INTENSITY_NAME.get(level_val, "moderate")
+    analysis_envelope = AnalysisEnvelope(
+        before=original_stats,
+        after=rewritten_stats,
+        semantic_similarity=qa["semantic_similarity"],
+        changed_sentences=qa["changed_sentences"],
+        preserved_entities=qa["preserved_entities"],
+        warnings=qa["warnings"],
+    )
+
     return RewriteResponse(
+        document_id=document_id,
+        original_text=clean_text,
+        rewritten_text=rewritten,
+        mode=request.mode.value,
+        intensity=intensity_label,
+        analysis=analysis_envelope,
         rewritten=rewritten,
-        original_stats=original_stats.to_dict(),
-        rewritten_stats=rewritten_stats.to_dict(),
+        original_stats=original_stats,
+        rewritten_stats=rewritten_stats,
         changes=changes,
         reading_time=reading_time,
         meaning_preserved=meaning_preserved,
@@ -409,22 +441,317 @@ def rewrite_text(
         editing_note=" ".join(notes),
         detected_language=settings._language,
         style_comparison=profile_comparison(author, rewritten, settings._language) if author else None,
-        keyword_counts=[{"keyword": k, "before": keyword_count(clean_text, k),
-                         "after": keyword_count(rewritten, k)} for k in settings.keywords],
+        keyword_counts=[
+            {"keyword": k, "before": keyword_count(clean_text, k), "after": keyword_count(rewritten, k)}
+            for k in settings.keywords
+        ],
         meaning_preservation_score=sim_metrics.get("meaning_preservation_score", 95.0),
         similarity_metrics=sim_metrics,
         nlp_analysis=nlp_data,
         ai_check=ai_check_data,
         word_diff=word_diff,
+        sentence_changes=qa["sentence_changes"],
+        paragraph_changes=qa["paragraph_changes"],
+        token_usage=token_usage,
         is_markdown=is_markdown,
     )
 
 
+# ── Endpoints ───────────────────────────────────────────────────────────────
+
+@router.post("/analyze")
+def analyze_text(request: AnalyzeRequest):
+    if not request.text.strip():
+        raise HTTPException(422, "Enter some text to analyze.")
+    return {**analyze(request.text).to_dict(), "detected_language": detect_language(request.text)}
+
+
+@router.post("/analyze-pair")
+def analyze_pair(request: AnalyzePairRequest):
+    """Recompute synchronized before/after analysis when the user edits or accepts/rejects changes."""
+    is_md = (
+        request.preserve_markdown
+        if request.preserve_markdown is not None
+        else has_markdown_syntax(request.original_text)
+    )
+    lang = detect_language(request.original_text)
+    qa = build_quality_analysis(
+        request.original_text,
+        request.rewritten_text,
+        mode=request.mode,
+        level=request.level,
+        is_markdown=is_md,
+        english=(lang == "en"),
+    )
+    return {
+        "analysis": {
+            "before": qa["before"],
+            "after": qa["after"],
+            "semantic_similarity": qa["semantic_similarity"],
+            "changed_sentences": qa["changed_sentences"],
+            "preserved_entities": qa["preserved_entities"],
+            "warnings": qa["warnings"],
+        },
+        "original_stats": qa["before"],
+        "rewritten_stats": qa["after"],
+        "changes": count_changes(request.original_text, request.rewritten_text),
+        "reading_time": compute_reading_time(request.rewritten_text),
+        "word_diff": compute_word_diff(request.original_text, request.rewritten_text),
+        "similarity_metrics": qa["similarity_metrics"],
+        "ai_check": qa["ai_check"],
+        "sentence_changes": qa["sentence_changes"],
+        "paragraph_changes": qa["paragraph_changes"],
+        "meaning_preserved": qa["meaning_preserved"],
+    }
+
+
+@router.post("/ai-check")
+async def run_ai_check(request: AICheckRequest):
+    """Forensic AI detection endpoint implementing Signals A through I (0 to 27 points)."""
+    if not request.text.strip():
+        raise HTTPException(422, "Enter some text to analyze.")
+    report = AICheckEngine.analyze(request.text)
+    return report.to_dict()
+
+
+@router.post("/parse-file", response_model=FileParseResponse)
+async def parse_uploaded_file(
+    file: UploadFile = File(...),
+    authorization: Optional[str] = Header(None),
+):
+    """Extracts plain text from uploaded .docx, .pdf, .txt, or .md files."""
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No file was uploaded.")
+
+    filename_lower = file.filename.lower()
+    content = await file.read()
+
+    if not content:
+        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+
+    if len(content) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File size exceeds the 15MB maximum limit.")
+
+    extracted_text = ""
+
+    if filename_lower.endswith((".txt", ".md", ".markdown", ".rtf", ".csv", ".json")):
+        try:
+            extracted_text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            try:
+                extracted_text = content.decode("latin-1")
+            except Exception:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Unable to decode text file. Please ensure it is saved in UTF-8 format.",
+                )
+
+    elif filename_lower.endswith(".docx"):
+        try:
+            import docx
+
+            doc = docx.Document(io.BytesIO(content))
+            paras = [p.text for p in doc.paragraphs if p.text.strip()]
+            for table in doc.tables:
+                for row in table.rows:
+                    row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
+                    if row_text:
+                        paras.append(row_text)
+            extracted_text = "\n\n".join(paras)
+        except Exception as e:
+            logger.error("Failed to parse docx (%s)", type(e).__name__)
+            raise HTTPException(
+                status_code=400,
+                detail="Could not read Word document (.docx). The file may be password protected or corrupted.",
+            )
+
+    elif filename_lower.endswith(".pdf"):
+        try:
+            import pypdf
+
+            reader = pypdf.PdfReader(io.BytesIO(content))
+            pages_text = []
+            for page in reader.pages:
+                page_t = page.extract_text()
+                if page_t and page_t.strip():
+                    pages_text.append(page_t.strip())
+            extracted_text = "\n\n".join(pages_text)
+        except Exception as e:
+            logger.error("Failed to parse pdf (%s)", type(e).__name__)
+            raise HTTPException(
+                status_code=400,
+                detail="Could not read PDF document. The file may be scanned images, password protected, or corrupted.",
+            )
+
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file format. Please upload a .docx, .pdf, .txt, or .md file.",
+        )
+
+    clean_extracted = extracted_text.strip()
+    if not clean_extracted:
+        raise HTTPException(
+            status_code=400,
+            detail="No readable text could be extracted from the uploaded document.",
+        )
+
+    is_md = filename_lower.endswith((".md", ".markdown")) or has_markdown_syntax(clean_extracted)
+    words = count_prose_words(clean_extracted, is_markdown=is_md)
+    return FileParseResponse(
+        filename=file.filename,
+        text=clean_extracted,
+        word_count=words,
+        character_count=len(clean_extracted),
+    )
+
+
+@router.post("/rewrite", response_model=RewriteResponse)
+def rewrite_text(
+    request: RewriteRequest,
+    authorization: Optional[str] = Header(None),
+):
+    """Main rewrite endpoint with 7-stage processing, Ultra reconstruction, and authoritative quality analysis."""
+    user = get_optional_user_from_token(authorization)
+    return _execute_rewrite_pipeline(request, user)
+
+
+@router.post("/rewrite/stream")
+def rewrite_text_stream(
+    request: RewriteRequest,
+    authorization: Optional[str] = Header(None),
+):
+    """Streaming NDJSON endpoint emitting real pipeline stage progress and final completed document."""
+    user = get_optional_user_from_token(authorization)
+    # Validate inputs & limits synchronously before starting the stream
+    _prepare_rewrite_context(request, user)
+
+    event_queue: queue.Queue[Optional[str]] = queue.Queue()
+
+    def on_progress(stage: int, label: str) -> None:
+        event_queue.put(
+            json.dumps({"type": "progress", "stage": stage, "total_stages": 7, "label": label}) + "\n"
+        )
+
+    def worker() -> None:
+        try:
+            response = _execute_rewrite_pipeline(request, user, on_progress=on_progress)
+            event_queue.put(json.dumps({"type": "complete", "data": response.model_dump()}) + "\n")
+        except HTTPException as exc:
+            event_queue.put(json.dumps({"type": "error", "status_code": exc.status_code, "detail": exc.detail}) + "\n")
+        except Exception:
+            event_queue.put(json.dumps({"type": "error", "status_code": 500, "detail": "Rewrite stream failed."}) + "\n")
+        finally:
+            event_queue.put(None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def event_iter():
+        while True:
+            item = event_queue.get()
+            if item is None:
+                break
+            yield item
+
+    return StreamingResponse(event_iter(), media_type="application/x-ndjson")
+
+
+@router.post("/rewrite/async")
+def start_async_rewrite(
+    request: RewriteRequest,
+    background_tasks: BackgroundTasks,
+    authorization: Optional[str] = Header(None),
+):
+    """Start a background document rewrite job (useful for long documents)."""
+    user = get_optional_user_from_token(authorization)
+    _prepare_rewrite_context(request, user)
+    job_id = create_job(document_id=request.request_id, user_id=user.id if user else "anonymous")
+
+    def run_job():
+        def on_progress(stage: int, label: str):
+            update_job(job_id, status="processing", stage=stage, stage_label=label, progress=int(stage / 7 * 100))
+
+        try:
+            update_job(job_id, status="processing", stage=1, stage_label="Starting", progress=5)
+            result = _execute_rewrite_pipeline(request, user, on_progress=on_progress, job_id=job_id)
+            update_job(job_id, status="completed", stage=7, stage_label="Completed", progress=100, result=result.model_dump())
+        except HTTPException as exc:
+            update_job(job_id, status="cancelled" if exc.status_code == 499 else "failed", error=str(exc.detail))
+        except Exception:
+            update_job(job_id, status="failed", error="Background processing failed.")
+
+    background_tasks.add_task(run_job)
+    return {"document_id": job_id, "status": "queued"}
+
+
+@router.get("/rewrite/jobs/{job_id}")
+def get_rewrite_job(job_id: str):
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    return job
+
+
+@router.post("/rewrite/jobs/{job_id}/cancel")
+def cancel_rewrite_job(job_id: str):
+    cancel_job(job_id)
+    return {"document_id": job_id, "status": "cancelled"}
+
+
+@router.post("/rewrite/sentence")
+def rewrite_single_sentence(
+    request: SentenceRewriteRequest,
+    authorization: Optional[str] = Header(None),
+):
+    """Generate alternative phrasings for a single sentence while keeping facts and protected keywords."""
+    user = get_optional_user_from_token(authorization)
+    user_id = user.id if user else "anonymous"
+    if is_rate_limited(f"sent:{user_id}", limit=60, window_seconds=60):
+        raise HTTPException(429, "Rate limit exceeded for sentence rewrites.")
+
+    rewriter = TextRewriter()
+    try:
+        with generation_budget():
+            alternatives = rewriter.rewrite_sentence_alternatives(
+                sentence=request.sentence,
+                context=request.context,
+                mode=request.mode,
+                level=request.level,
+                count=request.count,
+                keywords=request.keywords,
+            )
+    except Exception:
+        # Graceful local plain-language fallback
+        from humanizer import humanize as local_humanize
+        fallback = local_humanize(request.sentence, intensity=0.7, mode=request.mode.value)
+        alternatives = [fallback] if fallback and fallback != request.sentence else [request.sentence]
+
+    valid_alternatives: list[str] = []
+    for alt in alternatives:
+        if consistency_issue(request.sentence, alt, allow_reorder=(int(request.level) >= 3)) is None:
+            if alt not in valid_alternatives:
+                valid_alternatives.append(alt)
+
+    if not valid_alternatives:
+        valid_alternatives = [alternatives[0] if alternatives else request.sentence]
+
+    return {
+        "original": request.sentence,
+        "alternatives": valid_alternatives[: request.count],
+        "mode": request.mode.value,
+        "intensity": _LEVEL_TO_INTENSITY_NAME.get(int(request.level), "moderate"),
+    }
+
+
+@router.get("/system/metrics")
+def system_metrics():
+    """Operational memory and model readiness diagnostics."""
+    return {"memory": get_memory_snapshot(), "status": "ok"}
+
+
 @router.get("/user/history")
 async def get_user_history(current_user: UserResponse = Depends(get_current_user_from_token)):
-    """
-    Retrieve past humanizations history for the logged-in user.
-    """
+    """Retrieve past humanizations history for the logged-in user."""
     q_get = """
         SELECT id, original_text, rewritten_text, mode, level, word_count, created_at
         FROM history
@@ -442,6 +769,6 @@ async def get_user_history(current_user: UserResponse = Depends(get_current_user
             "mode": r.get("mode") or "standard",
             "level": r.get("level", 2),
             "word_count": r.get("word_count", 0),
-            "created_at": str(r["created_at"])
+            "created_at": str(r["created_at"]),
         })
     return results

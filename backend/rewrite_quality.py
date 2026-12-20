@@ -20,6 +20,7 @@ _QUALIFIER = re.compile(
     r"\b(?:may|might|could|must|should|perhaps|possibly|probably|likely|unlikely|"
     r"often|sometimes|usually|always|rarely|only|at least|at most|up to|unless|if)\b"
 )
+_STRICT_QUALIFIER = re.compile(r"\b(?:must|never|only|at least|at most|up to|unless)\b")
 _DATE = re.compile(
     r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December|"
     r"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b"
@@ -36,6 +37,15 @@ _VIEWPOINT = (
     re.compile(r"\b(?:you|your|yours|yourself|yourselves)\b", re.I),
 )
 _SCOPE = re.compile(r"\b(?:everyone|everybody|anyone|anybody|everything|anything|all people)\b", re.I)
+
+_COMMON_CAPS = {
+    "However", "Therefore", "Moreover", "Furthermore", "Additionally", "Meanwhile",
+    "Instead", "Finally", "Overall", "Consequently", "Nevertheless", "Nonetheless",
+    "First", "Second", "Third", "Yes", "No", "The", "A", "An", "In", "On", "At",
+    "To", "For", "Of", "By", "With", "As", "If", "When", "While", "Although",
+    "Because", "Since", "It", "They", "We", "You", "He", "She", "This", "That",
+    "These", "Those", "But", "And", "Or", "So", "Yet", "Nor", "Not",
+}
 
 
 def protected_facts(text: str) -> dict:
@@ -61,9 +71,11 @@ def _content(text: str) -> set[str]:
     return set(re.findall(r"[^\W\d_]+", text.casefold())) - _STOP
 
 
-def _qualifiers(text: str) -> list[str]:
+def _qualifiers(text: str, strict_only: bool = False) -> list[str]:
     text = text.lower().replace("in the event that", "if")
-    return _QUALIFIER.findall(re.sub(r"n['’]t\b", " not", text))
+    cleaned = re.sub(r"n['’]t\b", " not", text)
+    pattern = _STRICT_QUALIFIER if strict_only else _QUALIFIER
+    return pattern.findall(cleaned)
 
 
 def _directions(text: str) -> set[bool]:
@@ -74,12 +86,14 @@ def _names(text: str) -> set[str]:
     """Acronyms, mixed-case brands and capitalized words inside sentences."""
     return {
         m[0] for m in re.finditer(r"\b[A-Z][a-zA-Z]+\b", text)
-        if m[0].isupper() or not m[0].istitle()
-        or (m.start() > 0 and text[:m.start()].rstrip(" \t")[-1:] not in ".?!\n:>\"“")
+        if m[0] not in _COMMON_CAPS and (
+            m[0].isupper() or not m[0].istitle()
+            or (m.start() > 0 and text[:m.start()].rstrip(" \t")[-1:] not in ".?!\n:>\"“;—")
+        )
     }
 
 
-def consistency_issue(source: str, candidate: str) -> str | None:
+def consistency_issue(source: str, candidate: str, allow_reorder: bool = False) -> str | None:
     """Return the first sign of a risky rewrite, with no text from the document."""
     if not candidate.strip():
         return "Empty rewrite."
@@ -87,26 +101,30 @@ def consistency_issue(source: str, candidate: str) -> str | None:
         return None
     if _META.search(candidate) and not _META.search(source):
         return "Unexpected model commentary."
-    if LITERAL.findall(source) != LITERAL.findall(candidate):
+    if Counter(LITERAL.findall(source)) != Counter(LITERAL.findall(candidate)):
         return "A quotation, citation, link, formula or code span changed."
-    if (_NUMBER.findall(source) != _NUMBER.findall(candidate)
-            or _QUANTITY.findall(source.lower()) != _QUANTITY.findall(candidate.lower())
-            or _DATE.findall(source) != _DATE.findall(candidate)):
+    if (Counter(_NUMBER.findall(source)) != Counter(_NUMBER.findall(candidate))
+            or Counter(_QUANTITY.findall(source.lower())) != Counter(_QUANTITY.findall(candidate.lower()))
+            or Counter(_DATE.findall(source)) != Counter(_DATE.findall(candidate))):
         return "A number, unit or date changed."
-    if _RELATIVE_DATE.findall(source.lower()) != _RELATIVE_DATE.findall(candidate.lower()):
+    if Counter(_RELATIVE_DATE.findall(source.lower())) != Counter(_RELATIVE_DATE.findall(candidate.lower())):
         return "Keep relative dates and time references intact."
     original_prose, draft_prose = LITERAL.sub(" ", source), LITERAL.sub(" ", candidate)
     if any(bool(p.search(original_prose)) != bool(p.search(draft_prose)) for p in _VIEWPOINT):
         return "Restore the original speaker and point of view. Keep the original actors."
-    if _SCOPE.findall(original_prose.lower()) != _SCOPE.findall(draft_prose.lower()):
+    if Counter(_SCOPE.findall(original_prose.lower())) != Counter(_SCOPE.findall(draft_prose.lower())):
         return "Restore who or what the statement applies to. Do not generalize the group."
     before, after = _directions(source), _directions(candidate)
     if before and after and before != after:
         return "A comparison may have been reversed."
     if len(_NEGATIVE.findall(source)) != len(_NEGATIVE.findall(candidate)):
         return "A negative statement may have changed."
-    if _qualifiers(source) != _qualifiers(candidate):
-        return "A condition or degree of certainty changed."
+    if allow_reorder:
+        if Counter(_qualifiers(source, strict_only=True)) != Counter(_qualifiers(candidate, strict_only=True)):
+            return "A condition or degree of certainty changed."
+    else:
+        if Counter(_qualifiers(source)) != Counter(_qualifiers(candidate)):
+            return "A condition or degree of certainty changed."
     if source.count("?") != candidate.count("?") or (source.endswith("?") and not candidate.endswith("?")):
         return "A question changed."
     if source.endswith((".", "!")) and not candidate.endswith((".", "!", '"', "”", ")", "]")):
@@ -116,42 +134,50 @@ def consistency_issue(source: str, candidate: str) -> str | None:
     for a, b in ((source, candidate), (candidate, source)):
         if not _names(a).issubset(set(re.findall(r"\b\w+\b", b))):
             return "A name or acronym may have changed."
-    # A name at the very start of a sentence is hard to distinguish from
-    # an ordinary capitalized word. Catch direct subject substitutions.
-    for a, b in zip(sentences(source), sentences(candidate)):
-        left, right = a.split(), b.split()
-        if (len(left) >= 3 and left[1:3] == right[1:3] and left[0] != right[0]
-                and left[0].istitle() and right[0].istitle()):
-            return "The subject may have changed."
+    if not allow_reorder:
+        # A name at the very start of a sentence is hard to distinguish from
+        # an ordinary capitalized word. Catch direct subject substitutions.
+        src_sents, cand_sents = sentences(source), sentences(candidate)
+        if len(src_sents) == len(cand_sents):
+            for a, b in zip(src_sents, cand_sents):
+                left, right = a.split(), b.split()
+                if (len(left) >= 3 and left[1:3] == right[1:3] and left[0] != right[0]
+                        and left[0].istitle() and right[0].istitle()):
+                    return "The subject may have changed."
     return None
 
 
-def candidate_issue(source: str, candidate: str) -> str | None:
-    issue = consistency_issue(source, candidate)
+def candidate_issue(source: str, candidate: str, allow_reorder: bool = False) -> str | None:
+    issue = consistency_issue(source, candidate, allow_reorder=allow_reorder)
     if issue or source == candidate:
         return issue
     before, after = len(source.split()), len(candidate.split())
-    if after < 0.50 * before or after > max(before + 4, before * 1.35):
+    min_ratio = 0.40 if allow_reorder else 0.50
+    max_words = max(before + 15, before * 1.55) if allow_reorder else max(before + 4, before * 1.35)
+    if after < min_ratio * before or after > max_words:
         return "Large change in length."
     original, revision = _content(source), _content(candidate)
-    if len(original & revision) < max(len(original), len(revision)) * 0.22:
+    min_vocab_overlap = 0.12 if allow_reorder else 0.22
+    if len(original & revision) < max(len(original), len(revision)) * min_vocab_overlap:
         return "Too little shared vocabulary."
-    for a, b in ((source, revision), (candidate, original)):
-        for sentence in sentences(a):
-            words = _content(sentence)
-            if len(words) >= 2 and not words & b:
-                return "A sentence may have been lost or added."
+    if not allow_reorder:
+        for a, b in ((source, revision), (candidate, original)):
+            for sentence in sentences(a):
+                words = _content(sentence)
+                if len(words) >= 2 and not words & b:
+                    return "A sentence may have been lost or added."
     counts = Counter(sentences(source))
     if any(n > max(1, counts[s]) for s, n in Counter(sentences(candidate)).items()):
         return "Repeated sentence."
     return None
 
 
-def reading_cost(text: str, simple: bool) -> float:
+def reading_cost(text: str, simple: bool, preserve_register: bool = False) -> float:
     """Lower is better. Don't reward fragments or padding to hit a target length."""
     _, errors = calculate_grammar_score(text)
     lengths = [len(s.split()) for s in sentences(text)]
     limit = 20 if simple else 26
     crowded = sum(max(0, n - limit) for n in lengths)
+    long_word_weight = 0.05 if preserve_register else 0.35
     long_words = len(re.findall(r"\b[a-zA-Z]{10,}\b", text))
-    return 8 * errors + 2 * len(WORDY.findall(text)) + crowded * 0.35 + long_words * 0.35
+    return 8 * errors + 2 * len(WORDY.findall(text)) + crowded * 0.35 + long_words * long_word_weight

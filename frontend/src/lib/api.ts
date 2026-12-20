@@ -85,11 +85,14 @@ export interface RewriteRequest extends Preferences {
   text: string;
   mode: RewriteMode;
   level: RewriteLevel;
+  intensity?: 'light' | 'moderate' | 'heavy' | 'ultra';
   preserve_markdown?: boolean;
+  request_id?: string;
 }
 
 export interface TextStats {
   word_count: number;
+  raw_word_count?: number;
   character_count: number;
   sentence_count: number;
   paragraph_count: number;
@@ -98,6 +101,8 @@ export interface TextStats {
   burstiness_score?: number;
   readability_score: number;
   readability_grade: string;
+  flesch_kincaid_grade?: number;
+  gunning_fog?: number;
   grammar_score?: number;
   grammar_issues_count?: number;
   grammar_issues?: { excerpt: string; message: string; offset: number }[];
@@ -105,12 +110,18 @@ export interface TextStats {
   passive_sentence_percent?: number;
   sentence_lengths?: number[];
   vocabulary_diversity: number;
+  mtld?: number;
+  mattr?: number;
+  lexical_density?: number;
   hedging_count?: number;
   predictable_patterns_count?: number;
   repeated_words: { word: string; count: number }[];
   repeated_phrases: { phrase: string; count: number }[];
   passive_voice_count: number;
   reading_time_seconds: number;
+  named_entities?: { text: string; label: string }[];
+  redundant_expressions?: { phrase: string; count: number }[];
+  transition_usage?: { total: number; formulaic_count: number; transitions: Record<string, number> };
 }
 
 export interface ChangeStats {
@@ -153,7 +164,38 @@ export interface AICheckReport {
   raw_text_stats?: Record<string, any>;
 }
 
+export interface SentenceChange {
+  index: number;
+  original: string;
+  rewritten: string;
+  status: 'changed' | 'unchanged' | 'added' | 'removed';
+  similarity: number;
+}
+
+export interface ParagraphChange {
+  index: number;
+  original: string;
+  rewritten: string;
+  status: 'changed' | 'unchanged' | 'added' | 'removed';
+  similarity: number;
+}
+
+export interface AnalysisEnvelope {
+  before: TextStats;
+  after: TextStats;
+  semantic_similarity: number | null;
+  changed_sentences: number | null;
+  preserved_entities: string[];
+  warnings: string[];
+}
+
 export interface RewriteResponse {
+  document_id?: string;
+  original_text?: string;
+  rewritten_text?: string;
+  mode?: string;
+  intensity?: string;
+  analysis?: AnalysisEnvelope;
   rewritten: string;
   original_stats: TextStats;
   rewritten_stats: TextStats;
@@ -169,6 +211,7 @@ export interface RewriteResponse {
   similarity_metrics?: {
     fuzzy_similarity?: number;
     token_set_ratio?: number;
+    tfidf_similarity?: number;
     semantic_similarity?: number | null;
     word_overlap?: number;
     meaning_preservation_score?: number;
@@ -180,10 +223,16 @@ export interface RewriteResponse {
     active_voice_count?: number;
     entities?: { text: string; label: string }[];
     avg_dependency_depth?: number;
+    lexical_density?: number;
+    mtld?: number;
+    mattr?: number;
     has_spacy?: boolean;
   };
   ai_check?: AICheckReport;
   word_diff: DiffWord[];
+  sentence_changes?: SentenceChange[];
+  paragraph_changes?: ParagraphChange[];
+  token_usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number; llm_calls: number } | null;
   is_markdown?: boolean;
 }
 
@@ -438,20 +487,38 @@ export async function parseUploadedFile(file: File, token?: string | null): Prom
   return await response.json();
 }
 
-export async function rewriteText(request: RewriteRequest, token?: string | null): Promise<RewriteResponse> {
+export function levelToIntensity(level: RewriteLevel): 'light' | 'moderate' | 'heavy' | 'ultra' {
+  if (level === 1) return 'light';
+  if (level === 3) return 'heavy';
+  if (level === 4) return 'ultra';
+  return 'moderate';
+}
+
+export async function rewriteText(
+  request: RewriteRequest,
+  token?: string | null,
+  externalSignal?: AbortSignal,
+): Promise<RewriteResponse> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 240_000); // 4 min timeout
+  const timeoutId = setTimeout(() => controller.abort('timeout'), 240_000);
+  const onExternalAbort = () => controller.abort('cancelled');
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
+  const payload: RewriteRequest = {
+    ...request,
+    intensity: request.intensity || levelToIntensity(request.level),
+  };
+
   try {
     const response = await fetch(`${API_BASE}/api/rewrite`, {
       method: 'POST',
       headers,
-      body: JSON.stringify(request),
+      body: JSON.stringify(payload),
       signal: controller.signal,
     });
 
@@ -464,6 +531,9 @@ export async function rewriteText(request: RewriteRequest, token?: string | null
   } catch (error) {
     if (error instanceof Error) {
       if (error.name === 'AbortError') {
+        if (externalSignal?.aborted) {
+          throw new Error('Request cancelled.');
+        }
         throw new Error('Request timed out. The text may be too long or the server is busy.');
       }
       throw error;
@@ -471,7 +541,170 @@ export async function rewriteText(request: RewriteRequest, token?: string | null
     throw new Error('An unexpected error occurred.');
   } finally {
     clearTimeout(timeoutId);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+export async function rewriteTextStream(
+  request: RewriteRequest,
+  token?: string | null,
+  options?: {
+    signal?: AbortSignal;
+    onProgress?: (stage: number, totalStages: number, label: string) => void;
+  },
+): Promise<RewriteResponse> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort('timeout'), 240_000);
+  const onExternalAbort = () => controller.abort('cancelled');
+  options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  const payload: RewriteRequest = {
+    ...request,
+    intensity: request.intensity || levelToIntensity(request.level),
+  };
+
+  try {
+    const response = await fetch(`${API_BASE}/api/rewrite/stream`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const errorJson = await response.json().catch(() => null);
+      throw new Error(parseErrorMessage(errorJson, `Server error (${response.status})`));
+    }
+
+    if (!response.body) {
+      return await rewriteText(payload, token, options?.signal);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let completed: RewriteResponse | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        let event: { type?: string; stage?: number; total_stages?: number; label?: string; data?: RewriteResponse; detail?: string };
+        try {
+          event = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (event.type === 'progress' && event.stage && event.label) {
+          options?.onProgress?.(event.stage, event.total_stages || 7, event.label);
+        } else if (event.type === 'complete' && event.data) {
+          completed = event.data;
+        } else if (event.type === 'error') {
+          throw new Error(event.detail || 'Rewrite failed.');
+        }
+      }
+    }
+
+    if (buffer.trim()) {
+      try {
+        const tail = JSON.parse(buffer.trim()) as { type?: string; data?: RewriteResponse; detail?: string };
+        if (tail.type === 'complete' && tail.data) completed = tail.data;
+        else if (tail.type === 'error') throw new Error(tail.detail || 'Rewrite failed.');
+      } catch (err) {
+        if (err instanceof Error && err.message !== 'Unexpected end of JSON input') {
+          throw err;
+        }
+      }
+    }
+
+    if (!completed) {
+      throw new Error('Incomplete response received from server.');
+    }
+    return completed;
+  } catch (error) {
+    if (error instanceof Error) {
+      if (error.name === 'AbortError') {
+        if (options?.signal?.aborted) {
+          throw new Error('Request cancelled.');
+        }
+        throw new Error('Request timed out. The text may be too long or the server is busy.');
+      }
+      throw error;
+    }
+    throw new Error('An unexpected error occurred.');
+  } finally {
+    clearTimeout(timeoutId);
+    options?.signal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+export async function rewriteSentence(
+  params: {
+    sentence: string;
+    context?: string;
+    mode: RewriteMode;
+    level: RewriteLevel;
+    count?: number;
+    keywords?: string[];
+  },
+  token?: string | null,
+): Promise<{ original: string; alternatives: string[] }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const response = await fetch(`${API_BASE}/api/rewrite/sentence`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  if (!response.ok) {
+    const errorJson = await response.json().catch(() => null);
+    throw new Error(parseErrorMessage(errorJson, `Failed to rewrite sentence (${response.status})`));
+  }
+  return response.json();
+}
+
+export async function analyzePair(
+  params: {
+    original_text: string;
+    rewritten_text: string;
+    mode: RewriteMode;
+    level: RewriteLevel;
+    preserve_markdown?: boolean;
+  },
+): Promise<{
+  analysis: AnalysisEnvelope;
+  original_stats: TextStats;
+  rewritten_stats: TextStats;
+  changes: ChangeStats;
+  reading_time: ReadingTime;
+  word_diff: DiffWord[];
+  similarity_metrics: RewriteResponse['similarity_metrics'];
+  ai_check: AICheckReport;
+  sentence_changes: SentenceChange[];
+  paragraph_changes: ParagraphChange[];
+  meaning_preserved: boolean;
+}> {
+  const response = await fetch(`${API_BASE}/api/analyze-pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!response.ok) {
+    const errorJson = await response.json().catch(() => null);
+    throw new Error(parseErrorMessage(errorJson, `Failed to synchronize analysis (${response.status})`));
+  }
+  return response.json();
 }
 
 export async function writingProfile(token: string, method: 'GET' | 'POST' | 'DELETE', samples?: string[]): Promise<WritingProfile | null> {
@@ -487,11 +720,12 @@ export async function writingProfile(token: string, method: 'GET' | 'POST' | 'DE
   return response.json();
 }
 
-export async function analyzeText(text: string): Promise<TextStats> {
+export async function analyzeText(text: string, signal?: AbortSignal): Promise<TextStats> {
   const response = await fetch(`${API_BASE}/api/analyze`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text }),
+    signal,
   });
 
   if (!response.ok) {
@@ -502,7 +736,7 @@ export async function analyzeText(text: string): Promise<TextStats> {
   return await response.json();
 }
 
-export async function runAICheck(text: string, token?: string | null): Promise<AICheckReport> {
+export async function runAICheck(text: string, token?: string | null, signal?: AbortSignal): Promise<AICheckReport> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
@@ -512,6 +746,7 @@ export async function runAICheck(text: string, token?: string | null): Promise<A
     method: 'POST',
     headers,
     body: JSON.stringify({ text }),
+    signal,
   });
 
   if (!response.ok) {

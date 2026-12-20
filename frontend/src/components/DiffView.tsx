@@ -1,20 +1,56 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Columns, GitCommit, X, Plus, Minus, Copy, Check, ArrowLeftRight } from 'lucide-react';
-import type { DiffWord } from '@/lib/api';
+import {
+  Columns,
+  GitCommit,
+  X,
+  Plus,
+  Minus,
+  Copy,
+  Check,
+  ArrowLeftRight,
+  ListChecks,
+  AlignJustify,
+  Sparkles,
+  RotateCcw,
+  Loader2,
+} from 'lucide-react';
+import type { DiffWord, SentenceChange, ParagraphChange } from '@/lib/api';
+import { countProseWords } from '@/lib/markdown';
 
 interface DiffViewProps {
   wordDiff: DiffWord[];
   original: string;
   rewritten: string;
+  isMarkdown?: boolean;
+  sentenceChanges?: SentenceChange[];
+  paragraphChanges?: ParagraphChange[];
+  onToggleSentence?: (index: number, useOriginal: boolean) => void;
+  onToggleParagraph?: (index: number, useOriginal: boolean) => void;
+  onRequestAlternatives?: (sentence: string) => Promise<string[]>;
+  onApplySentenceAlternative?: (index: number, originalSentence: string, currentRewritten: string, alternative: string) => void;
 }
 
-export default function DiffView({ wordDiff, original, rewritten }: DiffViewProps) {
+export default function DiffView({
+  wordDiff,
+  original,
+  rewritten,
+  isMarkdown = false,
+  sentenceChanges = [],
+  paragraphChanges = [],
+  onToggleSentence,
+  onToggleParagraph,
+  onRequestAlternatives,
+  onApplySentenceAlternative,
+}: DiffViewProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<'side-by-side' | 'inline'>('side-by-side');
+  const [viewMode, setViewMode] = useState<'side-by-side' | 'inline' | 'sentences' | 'paragraphs'>('side-by-side');
   const [copiedOriginal, setCopiedOriginal] = useState(false);
   const [copiedRewritten, setCopiedRewritten] = useState(false);
+  const [loadingAltIdx, setLoadingAltIdx] = useState<number | null>(null);
+  const [alternativesByIdx, setAlternativesByIdx] = useState<Record<number, string[]>>({});
+  const [altErrorByIdx, setAltErrorByIdx] = useState<Record<number, string>>({});
 
   if (!wordDiff.length && !original && !rewritten) return null;
 
@@ -28,6 +64,21 @@ export default function DiffView({ wordDiff, original, rewritten }: DiffViewProp
     navigator.clipboard.writeText(rewritten);
     setCopiedRewritten(true);
     setTimeout(() => setCopiedRewritten(false), 2000);
+  };
+
+  const handleFetchAlternatives = async (idx: number, targetSentence: string) => {
+    if (!onRequestAlternatives || !targetSentence.trim()) return;
+    setLoadingAltIdx(idx);
+    setAltErrorByIdx((prev) => ({ ...prev, [idx]: '' }));
+    try {
+      const alts = await onRequestAlternatives(targetSentence);
+      setAlternativesByIdx((prev) => ({ ...prev, [idx]: alts }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not fetch alternatives.';
+      setAltErrorByIdx((prev) => ({ ...prev, [idx]: msg }));
+    } finally {
+      setLoadingAltIdx(null);
+    }
   };
 
   // Group consecutive diff tokens into coherent phrase blocks for clear inline reading
@@ -48,8 +99,8 @@ export default function DiffView({ wordDiff, original, rewritten }: DiffViewProp
     groupedDiff.push({ type: currentGroup.type, text: currentGroup.words.join(' ') });
   }
 
-  const origWordCount = original ? original.trim().split(/\s+/).filter(Boolean).length : 0;
-  const rewWordCount = rewritten ? rewritten.trim().split(/\s+/).filter(Boolean).length : 0;
+  const origWordCount = countProseWords(original, isMarkdown);
+  const rewWordCount = countProseWords(rewritten, isMarkdown);
 
   return (
     <div className="diff-section">
@@ -61,7 +112,7 @@ export default function DiffView({ wordDiff, original, rewritten }: DiffViewProp
           onClick={() => setIsOpen(!isOpen)}
         >
           {isOpen ? <X size={14} /> : <ArrowLeftRight size={14} />}
-          <span>{isOpen ? 'Hide Detailed Diff' : 'Show Detailed Diff'}</span>
+          <span>{isOpen ? 'Hide Detailed Diff' : 'Show Detailed Diff & Review'}</span>
         </button>
 
         {isOpen && (
@@ -82,6 +133,26 @@ export default function DiffView({ wordDiff, original, rewritten }: DiffViewProp
               <GitCommit size={13} />
               <span>Inline Diff</span>
             </button>
+            {sentenceChanges.length > 0 && (
+              <button
+                type="button"
+                className={`diff-mode-btn ${viewMode === 'sentences' ? 'diff-mode-btn--active' : ''}`}
+                onClick={() => setViewMode('sentences')}
+              >
+                <ListChecks size={13} />
+                <span>Sentences</span>
+              </button>
+            )}
+            {paragraphChanges.length > 0 && (
+              <button
+                type="button"
+                className={`diff-mode-btn ${viewMode === 'paragraphs' ? 'diff-mode-btn--active' : ''}`}
+                onClick={() => setViewMode('paragraphs')}
+              >
+                <AlignJustify size={13} />
+                <span>Paragraphs</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -89,9 +160,7 @@ export default function DiffView({ wordDiff, original, rewritten }: DiffViewProp
       {isOpen && (
         <div className="diff-container glass-card">
           {viewMode === 'side-by-side' ? (
-            /* ── Side-by-Side Comparison View ── */
             <div className="diff-side-by-side">
-              {/* Original Column */}
               <div className="diff-column diff-column--original">
                 <div className="diff-column__header">
                   <div className="diff-column__title-group">
@@ -115,7 +184,6 @@ export default function DiffView({ wordDiff, original, rewritten }: DiffViewProp
                 </div>
               </div>
 
-              {/* Humanized Column */}
               <div className="diff-column diff-column--rewritten">
                 <div className="diff-column__header">
                   <div className="diff-column__title-group">
@@ -139,8 +207,7 @@ export default function DiffView({ wordDiff, original, rewritten }: DiffViewProp
                 </div>
               </div>
             </div>
-          ) : (
-            /* ── Inline Phrase-Level Diff View ── */
+          ) : viewMode === 'inline' ? (
             <div className="diff-inline-view">
               <div className="diff-text">
                 {groupedDiff.map((group, i) => {
@@ -177,6 +244,128 @@ export default function DiffView({ wordDiff, original, rewritten }: DiffViewProp
                   Deleted original words
                 </span>
               </div>
+            </div>
+          ) : viewMode === 'sentences' ? (
+            <div className="review-changes-list">
+              {sentenceChanges.map((item) => {
+                const isReverted = item.status === 'unchanged' && item.original && item.rewritten === item.original;
+                const activeSentence = item.rewritten || item.original;
+                const alts = alternativesByIdx[item.index] || [];
+                return (
+                  <div key={item.index} className="review-change-card">
+                    <div className="review-change-card__header">
+                      <span className="diff-chip">Sentence {item.index + 1} · {item.status}</span>
+                      <div className="review-change-card__actions">
+                        {item.original && item.rewritten && item.original !== item.rewritten && onToggleSentence && (
+                          <button
+                            type="button"
+                            className="diff-copy-btn"
+                            onClick={() => onToggleSentence(item.index, true)}
+                            title="Reject change and restore original sentence"
+                          >
+                            <RotateCcw size={12} />
+                            <span>Reject / Revert</span>
+                          </button>
+                        )}
+                        {isReverted && onToggleSentence && (
+                          <button
+                            type="button"
+                            className="diff-copy-btn"
+                            onClick={() => onToggleSentence(item.index, false)}
+                            title="Accept rewritten version"
+                          >
+                            <Check size={12} />
+                            <span>Accept Change</span>
+                          </button>
+                        )}
+                        {onRequestAlternatives && activeSentence && (
+                          <button
+                            type="button"
+                            className="diff-copy-btn"
+                            disabled={loadingAltIdx === item.index}
+                            onClick={() => handleFetchAlternatives(item.index, item.original || activeSentence)}
+                          >
+                            {loadingAltIdx === item.index ? (
+                              <Loader2 size={12} className="spinner-animate" />
+                            ) : (
+                              <Sparkles size={12} />
+                            )}
+                            <span>Alternatives</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="review-change-card__grid">
+                      <div>
+                        <div className="review-change-label">Original</div>
+                        <p className="review-change-text">{item.original || '—'}</p>
+                      </div>
+                      <div>
+                        <div className="review-change-label">Rewritten</div>
+                        <p className="review-change-text review-change-text--new">{item.rewritten || '—'}</p>
+                      </div>
+                    </div>
+                    {altErrorByIdx[item.index] && (
+                      <p className="review-alt-error">{altErrorByIdx[item.index]}</p>
+                    )}
+                    {alts.length > 0 && (
+                      <div className="review-alternatives">
+                        <div className="review-change-label">Click an alternative to apply:</div>
+                        {alts.map((alt, altIdx) => (
+                          <button
+                            key={altIdx}
+                            type="button"
+                            className="review-alt-option"
+                            onClick={() => {
+                              onApplySentenceAlternative?.(item.index, item.original, item.rewritten, alt);
+                              setAlternativesByIdx((prev) => {
+                                const next = { ...prev };
+                                delete next[item.index];
+                                return next;
+                              });
+                            }}
+                          >
+                            <Check size={12} />
+                            <span>{alt}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="review-changes-list">
+              {paragraphChanges.map((item) => (
+                <div key={item.index} className="review-change-card">
+                  <div className="review-change-card__header">
+                    <span className="diff-chip">Paragraph {item.index + 1} · {item.status} ({item.similarity}% match)</span>
+                    <div className="review-change-card__actions">
+                      {item.original && item.rewritten && item.original !== item.rewritten && onToggleParagraph && (
+                        <button
+                          type="button"
+                          className="diff-copy-btn"
+                          onClick={() => onToggleParagraph(item.index, true)}
+                        >
+                          <RotateCcw size={12} />
+                          <span>Revert Paragraph</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="review-change-card__grid">
+                    <div>
+                      <div className="review-change-label">Original</div>
+                      <p className="review-change-text">{item.original || '—'}</p>
+                    </div>
+                    <div>
+                      <div className="review-change-label">Rewritten</div>
+                      <p className="review-change-text review-change-text--new">{item.rewritten || '—'}</p>
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

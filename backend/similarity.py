@@ -1,7 +1,10 @@
-"""Local English sentence embeddings with a separately labelled lexical fallback."""
+"""Local English sentence embeddings with batching and TF-IDF/lexical fallback."""
 
 from functools import lru_cache
 import logging
+from typing import List, Optional
+
+import numpy as np
 from rapidfuzz import fuzz
 
 logger = logging.getLogger(__name__)
@@ -10,7 +13,7 @@ MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 @lru_cache(maxsize=1)
 def load_embedding_model():
-    # Never download a model on a user's request. Docker preloads it at build time.
+    """Load local ONNX / sentence embedding model once per worker without network downloads."""
     try:
         from fastembed import TextEmbedding
         return TextEmbedding(model_name=MODEL, threads=2, local_files_only=True)
@@ -19,20 +22,32 @@ def load_embedding_model():
         return None
 
 
+def batch_embed(texts: List[str], batch_size: int = 16) -> Optional[np.ndarray]:
+    """Embed multiple texts in a single batch."""
+    model = load_embedding_model()
+    if model is None or not texts:
+        return None
+    try:
+        vectors = list(model.embed(texts, batch_size=batch_size))
+        return np.asarray(vectors, dtype=np.float32)
+    except Exception as error:
+        logger.warning("Batch embedding failed (%s).", type(error).__name__)
+        return None
+
+
 def semantic_similarity(source: str, draft: str) -> float | None:
     model = load_embedding_model()
     if model is None:
         return None
     try:
-        import numpy as np
-        # Pool short chunks so the end of a long document contributes too.
-        def chunks(text):
+        def chunks(text: str) -> list[str]:
             words = text.split()
-            return [" ".join(words[i:i + 96]) for i in range(0, len(words), 96)]
+            return [" ".join(words[i : i + 96]) for i in range(0, len(words), 96)] or [text]
+
         a, b = chunks(source), chunks(draft)
         vectors = list(model.embed(a + b, batch_size=16))
-        left = np.mean(vectors[:len(a)], axis=0)
-        right = np.mean(vectors[len(a):], axis=0)
+        left = np.mean(vectors[: len(a)], axis=0)
+        right = np.mean(vectors[len(a) :], axis=0)
         cosine = float(left @ right) / max(float(np.linalg.norm(left) * np.linalg.norm(right)), 1e-9)
         return round(100 * min(1, max(0, cosine)), 1)
     except Exception as error:

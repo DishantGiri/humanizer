@@ -56,7 +56,7 @@ export function PreferencesPanel({ value, onChange }: { value: Preferences; onCh
     </div>
     <div className="voice-row">
       <span>Use exact capitalization for keywords. Language guides regional spelling and phrasing.</span>
-      <button className="voice-btn push" onClick={() => { setTerms(''); onChange({}); }}>Reset</button>
+      <button type="button" className="voice-btn push" onClick={() => { setTerms(''); onChange({}); }}>Reset</button>
     </div>
   </details>;
 }
@@ -94,23 +94,33 @@ function durations(seconds: number) {
 export function QualityPanel({ result, check, loading }: {
   result: RewriteResponse | null; check: TextStats | null; loading: boolean;
 }) {
-  const stats = result?.rewritten_stats ?? check;
-  const before = result?.original_stats;
+  const stats = result?.analysis?.after ?? result?.rewritten_stats ?? check;
+  const before = result?.analysis?.before ?? result?.original_stats;
   const report = result?.ai_check;
   const metrics = result?.similarity_metrics;
+  const semanticSim = result?.analysis?.semantic_similarity ?? metrics?.semantic_similarity ?? null;
+  const changedSentences = result?.analysis?.changed_sentences;
+  const preservedEntities = result?.analysis?.preserved_entities ?? [];
+  const warnings = result?.analysis?.warnings ?? [];
   const language = result?.detected_language ?? stats?.detected_language;
+
   const items: [string, (stats: TextStats) => string | number][] = [
     ['Words', s => s.word_count],
     ['Reading time', s => durations(s.reading_time_seconds)],
     ['Reading ease', s => s.readability_score],
     ['Grammar flags', s => s.grammar_issues_count ?? '—'],
     ['Vocabulary diversity', s => Math.round(s.vocabulary_diversity * 100) + '%'],
+    ['MTLD', s => s.mtld != null && s.mtld > 0 ? s.mtld : '—'],
+    ['MATTR', s => s.mattr != null && s.mattr > 0 ? Math.round(s.mattr * 100) + '%' : '—'],
+    ['Lexical density', s => s.lexical_density != null && s.lexical_density > 0 ? Math.round(s.lexical_density * 100) + '%' : '—'],
     ['Passive sentences', s => s.passive_sentence_percent == null ? '—' : s.passive_sentence_percent + '%'],
     ['Words / sentence', s => s.avg_sentence_length],
   ];
+
   const delta = stats && before ? stats.word_count - before.word_count : 0;
   const lengths = stats?.sentence_lengths ?? [];
   const buckets = [lengths.filter(n => n <= 8).length, lengths.filter(n => n > 8 && n <= 20).length, lengths.filter(n => n > 20).length];
+
   return <aside className="card analysis-sidebar-card quality-panel" aria-label="Quality analysis">
     <h3>Quality analysis</h3>
     {!stats ? <p>{loading ? 'Reviewing your text…' : 'Your report will appear here. Rewrites include a before-and-after comparison.'}</p> :
@@ -130,11 +140,22 @@ export function QualityPanel({ result, check, loading }: {
           </tbody>
         </table>
         {before && <div className="quality-line"><span>Word count change</span><strong>{delta > 0 ? '+' : ''}{delta}</strong></div>}
+        {changedSentences != null && <div className="quality-line"><span>Changed sentences</span><strong>{changedSentences} / {stats.sentence_count}</strong></div>}
         {metrics && <>
-          <div className="quality-line"><span>Semantic similarity</span><strong>{metrics.semantic_similarity == null ? 'Unavailable' : metrics.semantic_similarity + '%'}</strong></div>
+          <div className="quality-line"><span>Semantic similarity</span><strong>{semanticSim == null ? 'Unavailable' : semanticSim + '%'}</strong></div>
           {metrics.word_overlap != null && <div className="quality-line"><span>Word overlap</span><strong>{metrics.word_overlap}%</strong></div>}
-          <p>{metrics.semantic_similarity == null ? 'Only wording was compared. ' : ''}Check names, numbers and claims before using the draft.</p>
+          <p>{semanticSim == null ? 'Only wording was compared. ' : ''}Check names, numbers and claims before using the draft.</p>
         </>}
+        {preservedEntities.length > 0 && <div>
+          <h4>Preserved entities</h4>
+          <div className="entity-chip-list">
+            {preservedEntities.slice(0, 10).map((ent) => <span key={ent} className="chip">{ent}</span>)}
+          </div>
+        </div>}
+        {warnings.length > 0 && <div className="quality-warnings">
+          <h4>Notes &amp; warnings</h4>
+          {warnings.map((w, idx) => <p key={idx} className="quality-warning-item">{w}</p>)}
+        </div>}
         {result?.style_comparison && <table>
           <thead><tr><th>Writing style</th><th>Profile</th><th>After</th></tr></thead>
           <tbody>

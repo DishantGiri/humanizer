@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { flushSync } from 'react-dom';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -51,16 +50,16 @@ import ThemeToggle from '@/components/ThemeToggle';
 import { useTheme } from '@/hooks/useTheme';
 import DynamicSeo from '@/components/DynamicSeo';
 import LottieLoader from '@/components/LottieLoader';
-import TypewriterText from '@/components/TypewriterText';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
 import {
+  countProseWords,
   detectMarkdown,
   stripMarkdown,
   getMarkdownDownloadFilename,
 } from '@/lib/markdown';
 import { getAvatarInitial } from '@/lib/utils';
 import {
-  rewriteText, analyzeText, runAICheck,
+  rewriteTextStream, analyzeText, runAICheck, rewriteSentence, analyzePair,
   type Preferences, type TextStats, type AICheckReport,
   parseUploadedFile,
   getCurrentUser,
@@ -131,6 +130,8 @@ export default function DashboardPage() {
   // ── State ──────────────────────────────────────────────────────────────
 
   const resultAnchor = useRef<HTMLDivElement>(null);
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const [tool, setTool] = useState<Tool>('humanizer');
   const [preferences, setPreferences] = useState<Preferences>({});
   const [profileReady, setProfileReady] = useState(false);
@@ -138,17 +139,18 @@ export default function DashboardPage() {
   const [checkReport, setCheckReport] = useState<AICheckReport | null>(null);
   const checking = tool === 'grammar' || tool === 'detector';
   const [inputText, updateInputText] = useState('');
-  const [outputText, setOutputText] = useState('');
   const [mode, setMode] = useState<RewriteMode>('standard');
   const [level, setLevel] = useState<RewriteLevel>(2);
   const [loading, setLoading] = useState(false);
+  const [progressStage, setProgressStage] = useState<{ stage: number; total: number; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLimitError, setIsLimitError] = useState(false);
   const [result, setResult] = useState<RewriteResponse | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeMenu, setActiveMenu] = useState('humanizer');
   const [copied, setCopied] = useState(false);
-  const [showHighlight, setShowHighlight] = useState(true);
+  const [syncingAnalysis, setSyncingAnalysis] = useState(false);
+  const outputText = result?.rewritten_text ?? result?.rewritten ?? '';
 
   // File upload & Markdown WYSIWYG state
   const [fileParsing, setFileParsing] = useState(false);
@@ -226,7 +228,6 @@ export default function DashboardPage() {
         if (saved.expires > Date.now() && typeof saved.input === 'string' &&
             typeof saved.result?.rewritten === 'string' && saved.result.changes && saved.result.rewritten_stats) {
           updateInputText(saved.input);
-          setOutputText(saved.result.rewritten);
           setResult(saved.result);
         }
       } catch {
@@ -351,7 +352,7 @@ export default function DashboardPage() {
         setUploadedFileName(file.name);
         setIsMarkdownUpload(isMdExt);
         setInputViewMode(isMdExt || detectMarkdown(clean) ? 'wysiwyg' : 'edit');
-        const words = clean.split(/\s+/).filter(Boolean).length;
+        const words = countProseWords(clean, isMdExt || detectMarkdown(clean));
         toast.success(`Loaded "${file.name}" (${words.toLocaleString()} words)`);
       } else {
         const res = await parseUploadedFile(file, token);
@@ -405,13 +406,22 @@ export default function DashboardPage() {
     }
   };
 
-  const resetResults = () => {
+  const cancelInFlight = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    requestSeqRef.current += 1;
+  }, []);
+
+  const resetResults = useCallback(() => {
+    cancelInFlight();
     setCheckStats(null);
     setCheckReport(null);
     setError(null);
     setResult(null);
-    setOutputText('');
-  };
+    setProgressStage(null);
+  }, [cancelInFlight]);
 
   const setInputText = (text: string) => {
     updateInputText(text);
@@ -425,7 +435,8 @@ export default function DashboardPage() {
   }, [loading, checkStats, result]);
 
   const handleToolChange = (next: Tool) => {
-    if (loading || tool === next) return;
+    if (tool === next) return;
+    setLoading(false);
     setTool(next);
     setProfileReady(false);
     resetResults();
@@ -433,14 +444,21 @@ export default function DashboardPage() {
 
   const handleModeChange = (newMode: RewriteMode) => {
     setMode(newMode);
-    setResult(null);
-    setOutputText('');
+    setLoading(false);
+    resetResults();
   };
 
   const handleLevelChange = (newLevel: RewriteLevel) => {
     setLevel(newLevel);
-    setResult(null);
-    setOutputText('');
+    setLoading(false);
+    resetResults();
+  };
+
+  const handleCancelRewrite = () => {
+    cancelInFlight();
+    setLoading(false);
+    setProgressStage(null);
+    toast.info('Request cancelled.');
   };
 
   const handleRewrite = async () => {
@@ -449,7 +467,8 @@ export default function DashboardPage() {
       return;
     }
 
-    const currentWordCount = inputText.trim().split(/\s+/).filter(Boolean).length;
+    const preserveMarkdown = isMarkdownUpload || detectMarkdown(inputText);
+    const currentWordCount = countProseWords(inputText, preserveMarkdown);
     if (!checking && currentWordCount < 40) {
       toast.danger('Text must be at least 40 words.');
       return;
@@ -460,30 +479,49 @@ export default function DashboardPage() {
       toast.danger('Use a whole number between 1 and 5,000 for the target word count.');
       return;
     }
-    setLoading(true);
+
     resetResults();
+    const requestId = requestSeqRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setLoading(true);
     setIsLimitError(false);
+    setProgressStage({ stage: 1, total: 7, label: checking ? 'Checking your draft…' : 'Analyzing document…' });
 
     try {
       if (checking) {
         const [stats, report] = await Promise.all([
-          analyzeText(inputText),
-          tool === 'detector' ? runAICheck(inputText, token) : Promise.resolve(null),
+          analyzeText(inputText, controller.signal),
+          tool === 'detector' ? runAICheck(inputText, token, controller.signal) : Promise.resolve(null),
         ]);
+        if (requestId !== requestSeqRef.current) return;
         setCheckStats(stats);
         setCheckReport(report);
         return;
       }
-      const preserveMarkdown = isMarkdownUpload || detectMarkdown(inputText);
-      const response = await rewriteText(
+
+      const activeMode: RewriteMode =
+        tool === 'humanizer' ? mode : tool === 'personal' ? 'personal' : 'paraphrase';
+      const response = await rewriteTextStream(
         {
-          ...preferences, text: inputText, level, preserve_markdown: preserveMarkdown,
-          mode: tool === 'humanizer' ? mode : tool === 'personal' ? 'personal' : 'paraphrase',
+          ...preferences,
+          text: inputText,
+          level,
+          preserve_markdown: preserveMarkdown,
+          mode: activeMode,
           use_profile: tool === 'personal',
         },
         token,
+        {
+          signal: controller.signal,
+          onProgress: (stage, total, label) => {
+            if (requestId === requestSeqRef.current) {
+              setProgressStage({ stage, total, label });
+            }
+          },
+        },
       );
-      setOutputText(response.rewritten);
+      if (requestId !== requestSeqRef.current) return;
       setResult(response);
       if (response.is_markdown || preserveMarkdown) {
         setOutputViewMode('wysiwyg');
@@ -503,8 +541,9 @@ export default function DashboardPage() {
         }).catch(() => {});
       }
     } catch (err) {
+      if (requestId !== requestSeqRef.current) return;
       const message = err instanceof Error ? err.message : 'An unexpected error occurred.';
-      setOutputText('');
+      if (message === 'Request cancelled.') return;
       setResult(null);
       if (message.toLowerCase().includes('limit reached')) {
         setIsLimitError(true);
@@ -513,8 +552,106 @@ export default function DashboardPage() {
         toast.danger(message);
       }
     } finally {
-      setLoading(false);
+      if (requestId === requestSeqRef.current) {
+        setLoading(false);
+        setProgressStage(null);
+        abortControllerRef.current = null;
+      }
     }
+  };
+
+  const applyCompletedTextUpdate = async (nextRewritten: string) => {
+    if (!result) return;
+    const activeMode: RewriteMode =
+      tool === 'humanizer' ? mode : tool === 'personal' ? 'personal' : 'paraphrase';
+    const baseOriginal = result.original_text ?? inputText;
+    // Update authoritative text immediately
+    setResult((prev) => (prev ? { ...prev, rewritten: nextRewritten, rewritten_text: nextRewritten } : prev));
+    setSyncingAnalysis(true);
+    try {
+      const synced = await analyzePair({
+        original_text: baseOriginal,
+        rewritten_text: nextRewritten,
+        mode: activeMode,
+        level,
+        preserve_markdown: Boolean(result.is_markdown),
+      });
+      setResult((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          rewritten: nextRewritten,
+          rewritten_text: nextRewritten,
+          analysis: synced.analysis,
+          original_stats: synced.original_stats,
+          rewritten_stats: synced.rewritten_stats,
+          changes: synced.changes,
+          reading_time: synced.reading_time,
+          word_diff: synced.word_diff,
+          similarity_metrics: synced.similarity_metrics,
+          ai_check: synced.ai_check,
+          sentence_changes: synced.sentence_changes,
+          paragraph_changes: synced.paragraph_changes,
+          meaning_preserved: synced.meaning_preserved,
+        };
+      });
+    } catch {
+      // Keep the updated text even if sync endpoint fails temporarily
+    } finally {
+      setSyncingAnalysis(false);
+    }
+  };
+
+  const handleToggleSentence = (index: number, useOriginal: boolean) => {
+    if (!result?.sentence_changes?.length) return;
+    const target = result.sentence_changes.find((s) => s.index === index);
+    if (!target || !target.original || !target.rewritten) return;
+    const fromText = useOriginal ? target.rewritten : target.original;
+    const toText = useOriginal ? target.original : target.rewritten;
+    const current = result.rewritten_text ?? result.rewritten;
+    if (!current.includes(fromText)) return;
+    applyCompletedTextUpdate(current.replace(fromText, toText));
+  };
+
+  const handleToggleParagraph = (index: number, useOriginal: boolean) => {
+    if (!result?.paragraph_changes?.length) return;
+    const target = result.paragraph_changes.find((p) => p.index === index);
+    if (!target || !target.original || !target.rewritten) return;
+    const fromText = useOriginal ? target.rewritten : target.original;
+    const toText = useOriginal ? target.original : target.rewritten;
+    const current = result.rewritten_text ?? result.rewritten;
+    if (!current.includes(fromText)) return;
+    applyCompletedTextUpdate(current.replace(fromText, toText));
+  };
+
+  const handleRequestAlternatives = async (sentence: string): Promise<string[]> => {
+    const activeMode: RewriteMode =
+      tool === 'humanizer' ? mode : tool === 'personal' ? 'personal' : 'paraphrase';
+    const res = await rewriteSentence(
+      {
+        sentence,
+        context: inputText.slice(0, 1200),
+        mode: activeMode,
+        level,
+        count: 3,
+        keywords: preferences.keywords,
+      },
+      token,
+    );
+    return res.alternatives;
+  };
+
+  const handleApplySentenceAlternative = (
+    _index: number,
+    originalSentence: string,
+    currentRewritten: string,
+    alternative: string,
+  ) => {
+    const current = result?.rewritten_text ?? result?.rewritten ?? '';
+    const target = currentRewritten && current.includes(currentRewritten) ? currentRewritten : originalSentence;
+    if (!target || !current.includes(target)) return;
+    applyCompletedTextUpdate(current.replace(target, alternative));
+    toast.success('Sentence updated.');
   };
 
   const handleClear = () => {
@@ -544,9 +681,11 @@ export default function DashboardPage() {
         document.body.removeChild(textArea);
       }
       setCopied(true);
+      toast.success('Copied to clipboard.');
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {
       console.error('Failed to copy text: ', err);
+      toast.danger('Could not copy text.');
     }
   };
 
@@ -1066,7 +1205,7 @@ export default function DashboardPage() {
                   <div className="card-footer-bar">
                     <div className="counter-chips">
                       {(() => {
-                        const inputWords = inputText.trim() ? inputText.trim().split(/\s+/).filter(Boolean).length : 0;
+                        const inputWords = countProseWords(inputText, inputIsMarkdown);
                         const isUnderMin = !checking && inputWords > 0 && inputWords < 40;
                         return (
                           <span
@@ -1105,10 +1244,27 @@ export default function DashboardPage() {
                 {loading && (
                   <div className="card text-panel-box text-panel-box--loading" style={{ padding: 0, overflow: 'hidden' }}>
                     <LottieLoader
-                      message={checking ? 'Checking your draft…' : 'Editing your draft…'}
-                      size={130}
+                      message={progressStage?.label || (checking ? 'Checking your draft…' : 'Editing your draft…')}
+                      size={110}
                       fullScreen={false}
                     />
+                    {progressStage && !checking && (
+                      <div className="progress-stage-bar">
+                        <div className="progress-stage-bar__top">
+                          <span>Stage {progressStage.stage} of {progressStage.total}: {progressStage.label}</span>
+                          <button type="button" className="diff-copy-btn" onClick={handleCancelRewrite}>
+                            <X size={12} />
+                            <span>Cancel</span>
+                          </button>
+                        </div>
+                        <div className="progress-stage-bar__track">
+                          <div
+                            className="progress-stage-bar__fill"
+                            style={{ width: `${Math.min(100, Math.round((progressStage.stage / progressStage.total) * 100))}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1122,9 +1278,10 @@ export default function DashboardPage() {
                         {result?.changes.total_changes ? 'Edited text' : 'Original wording'}
                         <div className="counter-chips" style={{ marginLeft: '4px' }}>
                           <span className="chip" style={{ color: '#10b981', borderColor: 'rgba(16, 185, 129, 0.3)', fontWeight: 600 }}>
-                            {outputText.trim() ? outputText.trim().split(/\s+/).length : 0} words
+                            {result?.analysis?.after?.word_count ?? result?.rewritten_stats?.word_count ?? countProseWords(outputText, outputIsMarkdown)} words
                           </span>
                           <span className="chip">{outputText.length} chars</span>
+                          {syncingAnalysis && <span className="chip">Syncing analysis…</span>}
                         </div>
                       </span>
                       <div className="card-header-actions" style={{ flexWrap: 'wrap' }}>
@@ -1197,35 +1354,65 @@ export default function DashboardPage() {
                       {outputIsMarkdown && outputViewMode === 'wysiwyg' ? (
                         <MarkdownRenderer content={outputText} />
                       ) : (
-                        <TypewriterText text={outputText} speed={12} />
+                        <div
+                          style={{
+                            whiteSpace: 'pre-wrap',
+                            fontFamily: 'var(--font-body, "Inter", sans-serif)',
+                            fontSize: '0.95rem',
+                            lineHeight: '1.7',
+                            color: 'var(--text-primary, #F8FAFC)',
+                          }}
+                        >
+                          {outputText}
+                        </div>
                       )}
                     </div>
 
                     <div className="card-footer-bar">
                       <div className="counter-chips">
                         <span className="chip" style={{ color: '#10b981', fontWeight: 600 }}>
-                          {outputText.trim() ? outputText.trim().split(/\s+/).length : 0} words
+                          {result?.analysis?.after?.word_count ?? result?.rewritten_stats?.word_count ?? countProseWords(outputText, outputIsMarkdown)} words
                         </span>
                         <span className="chip">{outputText.length} chars</span>
                       </div>
-                      {(isMarkdownUpload || outputIsMarkdown) && (
-                        <button
-                          type="button"
-                          className="md-download-btn"
-                          onClick={() => handleDownloadMarkdown(outputText)}
-                        >
-                          <Download size={14} />
-                          <span>Download .md</span>
-                        </button>
-                      )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        {outputIsMarkdown && (
+                          <button
+                            type="button"
+                            className="diff-copy-btn"
+                            onClick={() => handleCopy(stripMarkdown(outputText))}
+                            title="Copy plain text without Markdown symbols"
+                          >
+                            <Copy size={12} />
+                            <span>Copy Plain Text</span>
+                          </button>
+                        )}
+                        {(isMarkdownUpload || outputIsMarkdown) && (
+                          <button
+                            type="button"
+                            className="md-download-btn"
+                            onClick={() => handleDownloadMarkdown(outputText)}
+                          >
+                            <Download size={14} />
+                            <span>Download .md</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
 
                     <div style={{ padding: '14px 20px 20px 20px' }}>
                       <DiffView
                         wordDiff={result ? result.word_diff : []}
-                        original={inputText}
+                        original={result?.original_text ?? inputText}
                         rewritten={outputText}
+                        isMarkdown={outputIsMarkdown}
+                        sentenceChanges={result?.sentence_changes ?? []}
+                        paragraphChanges={result?.paragraph_changes ?? []}
+                        onToggleSentence={handleToggleSentence}
+                        onToggleParagraph={handleToggleParagraph}
+                        onRequestAlternatives={handleRequestAlternatives}
+                        onApplySentenceAlternative={handleApplySentenceAlternative}
                       />
                     </div>
                   </div>

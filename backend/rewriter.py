@@ -30,7 +30,8 @@ from config import (
     RewriteMode,
     RewriteLevel,
 )
-from prompts import build_rewrite_prompt, build_grammar_prompt
+from prompts import build_rewrite_prompt, build_grammar_prompt, build_sentence_alternatives_prompt
+from prompts.cloakwriter_prompts import get_recommended_temperature
 from humanizer import extract_final_output
 from writing import WritingSettings
 
@@ -44,15 +45,34 @@ class RewriteError(Exception):
 
 # The rewriter is shared, but the generation budget belongs to one document.
 _calls_left = ContextVar("rewrite_calls_left", default=None)
+_token_usage = ContextVar("rewrite_token_usage", default=None)
 
 
 @contextmanager
 def generation_budget():
     token = _calls_left.set(1 + MAX_RETRIES)
+    usage_token = _token_usage.set({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "llm_calls": 0})
     try:
         yield
     finally:
         _calls_left.reset(token)
+        _token_usage.reset(usage_token)
+
+
+def get_token_usage() -> dict[str, int]:
+    """Return accumulated token usage for the active generation_budget context."""
+    current = _token_usage.get()
+    return dict(current) if current else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "llm_calls": 0}
+
+
+def _record_usage(prompt_tokens: int = 0, completion_tokens: int = 0) -> None:
+    current = _token_usage.get()
+    if current is None:
+        return
+    current["prompt_tokens"] += max(0, int(prompt_tokens))
+    current["completion_tokens"] += max(0, int(completion_tokens))
+    current["total_tokens"] = current["prompt_tokens"] + current["completion_tokens"]
+    current["llm_calls"] += 1
 
 
 def _charge_call():
@@ -209,6 +229,8 @@ class TextRewriter:
             if data["choices"][0].get("finish_reason") == "length":
                 raise RewriteError("Model output was truncated.")
             content = data["choices"][0]["message"]["content"]
+            usage = data.get("usage") or {}
+            _record_usage(usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
             if content and content.strip():
                 clean_c = extract_final_output(content)
                 if clean_c:
@@ -242,11 +264,14 @@ class TextRewriter:
             if response.status_code == 429:
                 self._cool_down("gemini", response)
             response.raise_for_status()
-            candidate = response.json()["candidates"][0]
+            body = response.json()
+            candidate = body["candidates"][0]
             if candidate.get("finishReason") != "STOP":
                 raise RewriteError("Gemini did not finish the rewrite.")
             parts = candidate["content"]["parts"]
             text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+            usage_meta = body.get("usageMetadata") or {}
+            _record_usage(usage_meta.get("promptTokenCount", 0), usage_meta.get("candidatesTokenCount", 0))
             clean = extract_final_output(text)
             if not clean:
                 raise RewriteError("Gemini returned no edited text.")
@@ -340,6 +365,11 @@ class TextRewriter:
             content = response.choices[0].message.content
             if not content:
                 raise RewriteError(f"Groq API (Key #{key_num}, model {target_model}) returned an empty response.")
+            usage = getattr(response, "usage", None)
+            if usage is not None:
+                _record_usage(getattr(usage, "prompt_tokens", 0) or 0, getattr(usage, "completion_tokens", 0) or 0)
+            else:
+                _record_usage(est_input_tokens, max(1, len(content) // 4))
 
             # Strip <think>...</think> tags (safety net for 'raw' format responses).
             content_clean = extract_final_output(content)
@@ -496,19 +526,25 @@ class TextRewriter:
         return self._call_llm_conversation(messages, temperature=temperature)
 
     def rewrite(self, text: str, mode: RewriteMode, level: RewriteLevel, preserve_markdown: bool = False,
-                settings: WritingSettings | None = None) -> str:
+                settings: WritingSettings | None = None, structured_ideas: Optional[list[dict[str, Any]]] = None) -> str:
         """
-        Rewrite the text using the specified mode and level with level-scaled sampling.
+        Rewrite the text using the specified mode and level with calibrated (mode, level) sampling.
         """
         level_val = level.value if hasattr(level, 'value') else int(level)
+        temp = get_recommended_temperature(mode, level_val)
         if level_val == 1:
-            temp, freq_p, pres_p = 0.3, 0.0, 0.0
-        elif level_val >= 3:
-            temp, freq_p, pres_p = 0.8, 0.15, 0.05
+            freq_p, pres_p = 0.0, 0.0
+        elif level_val >= 4:
+            freq_p, pres_p = 0.2, 0.1
+        elif level_val == 3:
+            freq_p, pres_p = 0.15, 0.05
         else:
-            temp, freq_p, pres_p = 0.55, 0.1, 0.0
+            freq_p, pres_p = 0.1, 0.0
 
-        system_prompt, user_prompt = build_rewrite_prompt(text, mode, level, preserve_markdown, settings)
+        prompt_kwargs: dict[str, Any] = {}
+        if structured_ideas is not None:
+            prompt_kwargs["structured_ideas"] = structured_ideas
+        system_prompt, user_prompt = build_rewrite_prompt(text, mode, level, preserve_markdown, settings, **prompt_kwargs)
         pass1_result = self._call_llm(
             system_prompt,
             user_prompt,
@@ -518,6 +554,41 @@ class TextRewriter:
         )
 
         return extract_final_output(pass1_result)
+
+    def rewrite_sentence_alternatives(
+        self,
+        sentence: str,
+        context: str,
+        mode: RewriteMode,
+        level: RewriteLevel,
+        count: int = 3,
+        keywords: Optional[list[str]] = None,
+    ) -> list[str]:
+        """Generate multiple distinct rewrites for an individual sentence."""
+        import json as _json
+        system_prompt, user_prompt = build_sentence_alternatives_prompt(
+            sentence, context, mode, level, count=count, keywords=keywords
+        )
+        raw = self._call_llm(
+            system_prompt,
+            user_prompt,
+            temperature=0.85,
+            frequency_penalty=0.15,
+            presence_penalty=0.05,
+        )
+        cleaned = raw.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.strip("`").lstrip("json").strip()
+        try:
+            parsed = _json.loads(cleaned)
+            if isinstance(parsed, list):
+                items = [str(x).strip() for x in parsed if str(x).strip()]
+                if items:
+                    return items[:count]
+        except Exception:
+            pass
+        lines = [ln.lstrip("-*0123456789. ").strip() for ln in cleaned.splitlines() if ln.strip()]
+        return [ln for ln in lines if ln][:count] or [cleaned]
 
     def grammar_polish(self, text: str) -> str:
         """
