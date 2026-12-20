@@ -11,6 +11,13 @@ _NUMBER = re.compile(
     r"mph|GB|MB|TB|seconds?|minutes?|hours?|days?|weeks?|months?|years?|million|billion|trillion)\b)?"
 )
 _NEGATIVE = re.compile(r"\b(?:cannot|not|never|no|without|neither|nor|nothing|nobody|none)\b|n['’]t\b", re.I)
+_SEMANTIC_NEGATION = re.compile(
+    r"\b(?:cannot|not|never|no|without|neither|nor|nothing|nobody|none|"
+    r"absence|absent|lack(?:s|ed|ing)?|unable|exclud\w*|free\s+of|[a-z]+-free|anaerobic)\b|n['’]t\b",
+    re.I,
+)
+_CONTRASTIVE_NOT = re.compile(r"\b(?:not\s+(?:just|only|merely|simply))\b", re.I)
+_BEYOND_ALT = re.compile(r"\b(?:more\s+than|goes?\s+beyond|beyond\s+(?:just|merely|being)?)\b", re.I)
 _QUANTITY = re.compile(r"\b(?:zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
                        r"hundred|thousand|million|billion|trillion|half|double|triple)\b")
 _DIRECTION = re.compile(r"\b(?:increas\w*|rose|risen|rises?|grew|grown|higher|more than|above|"
@@ -118,8 +125,16 @@ def consistency_issue(source: str, candidate: str, allow_reorder: bool = False, 
     if Counter(_RELATIVE_DATE.findall(source.lower())) != Counter(_RELATIVE_DATE.findall(candidate.lower())):
         return "Keep relative dates and time references intact."
     original_prose, draft_prose = LITERAL.sub(" ", source), LITERAL.sub(" ", candidate)
-    if any(bool(p.search(original_prose)) != bool(p.search(draft_prose)) for p in _VIEWPOINT):
-        return "Restore the original speaker and point of view. Keep the original actors."
+    for idx, p in enumerate(_VIEWPOINT):
+        orig_hits = p.findall(original_prose)
+        draft_hits = p.findall(draft_prose)
+        if allow_reorder and idx == 1:
+            # Allow dropping a single generic inclusive "us"/"our" (e.g., "the world around us"),
+            # while still rejecting invented "we"/"our" or dropping repeated first-person plural actors.
+            if (not orig_hits and draft_hits) or (len(orig_hits) > 1 and not draft_hits):
+                return "Restore the original speaker and point of view. Keep the original actors."
+        elif bool(orig_hits) != bool(draft_hits):
+            return "Restore the original speaker and point of view. Keep the original actors."
     if Counter(_SCOPE.findall(original_prose.lower())) != Counter(_SCOPE.findall(draft_prose.lower())):
         return "Restore who or what the statement applies to. Do not generalize the group."
     before, after = _directions(source), _directions(candidate)
@@ -127,8 +142,17 @@ def consistency_issue(source: str, candidate: str, allow_reorder: bool = False, 
         return "A comparison may have been reversed."
     if not allow_reorder and len(_NEGATIVE.findall(source)) != len(_NEGATIVE.findall(candidate)):
         return "A negative statement may have changed."
-    if allow_reorder and (bool(_NEGATIVE.search(source)) != bool(_NEGATIVE.search(candidate))):
-        return "A negative statement may have changed."
+    if allow_reorder and (bool(_SEMANTIC_NEGATION.search(source)) != bool(_SEMANTIC_NEGATION.search(candidate))):
+        # Allow contrastive idioms like "not just X, but Y" -> "more than X; Y" / "beyond X"
+        src_stripped_neg = _CONTRASTIVE_NOT.sub("", source)
+        cand_stripped_neg = _CONTRASTIVE_NOT.sub("", candidate)
+        contrastive_equiv = (
+            bool(_CONTRASTIVE_NOT.search(source))
+            and not _SEMANTIC_NEGATION.search(src_stripped_neg)
+            and bool(_BEYOND_ALT.search(candidate))
+        )
+        if not contrastive_equiv and (bool(_SEMANTIC_NEGATION.search(src_stripped_neg)) != bool(_SEMANTIC_NEGATION.search(cand_stripped_neg))):
+            return "A negative statement may have changed."
     if allow_reorder:
         if Counter(_qualifiers(source, strict_only=True)) != Counter(_qualifiers(candidate, strict_only=True)):
             return "A condition or degree of certainty changed."
@@ -170,8 +194,12 @@ def candidate_issue(source: str, candidate: str, allow_reorder: bool = False, fo
     if issue or source == candidate:
         return issue
     before, after = len(source.split()), len(candidate.split())
-    min_ratio = 0.40 if allow_reorder else 0.50
-    max_words = max(before + 15, before * 1.55) if allow_reorder else max(before + 4, before * 1.35)
+    min_ratio = 0.35 if format_override else (0.40 if allow_reorder else 0.50)
+    max_words = (
+        max(before + 60, before * 1.90)
+        if format_override
+        else (max(before + 15, before * 1.55) if allow_reorder else max(before + 4, before * 1.35))
+    )
     if after < min_ratio * before or after > max_words:
         return "Large change in length."
     original, revision = _content(source), _content(candidate)
@@ -194,7 +222,7 @@ def reading_cost(text: str, simple: bool, preserve_register: bool = False) -> fl
     """Lower is better. Don't reward fragments or padding to hit a target length."""
     _, errors = calculate_grammar_score(text)
     lengths = [len(s.split()) for s in sentences(text)]
-    limit = 20 if simple else 26
+    limit = 20 if simple else (32 if preserve_register else 26)
     crowded = sum(max(0, n - limit) for n in lengths)
     long_word_weight = 0.05 if preserve_register else 0.35
     long_words = len(re.findall(r"\b[a-zA-Z]{10,}\b", text))

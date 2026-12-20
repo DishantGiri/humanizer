@@ -33,7 +33,9 @@ Do not include editorial notes, scores, explanations or a wrapper around the tex
 
 SHORT_ESSAY = """The user explicitly selected Short Essay. This format overrides
 default heading preservation and paragraph boundaries. Keep the selected voice.
-Output one Markdown H1 in the form '# Topic: An Essay', then a blank line and
+Output one Markdown H1 in the form '# Topic: An Essay' — replace 'Topic' with the
+actual subject name from the source (for example, '# Butwal, Nepal: An Essay'; never
+output the literal word 'Topic') — then a blank line and
 exactly three prose paragraphs separated by blank lines. Use the source language.
 Do not duplicate an existing essay label. No extra headings, bullet lists, preface,
 or separate conclusion. Treat the following example only as a guide to pacing
@@ -51,8 +53,9 @@ For a place essay, introduce the location, describe everyday life, then close
 with a specific local detail. For other topics, introduce the subject, explain
 its significance, then finish with a concrete example or consequence from the
 source. Use the sample as a length guide. Let the content determine sentence counts.
-Prefer familiar words and direct verbs. Avoid stacked possessives, forced synonyms
-and generic praise. Never invent facts to fill a paragraph. Retain distinct details
+Prefer familiar words and direct verbs. Avoid stacked possessives, forced synonyms,
+generic praise and cliché openers like 'Nestled', 'thriving', 'vital gateway',
+'bustling', 'tapestry' or 'boasts'. Never invent facts to fill a paragraph. Retain distinct details
 and citations even when this requires more sentences. Light edits should change
 only the layout and necessary wording. Review the final structure before returning."""
 
@@ -82,20 +85,25 @@ added hashtags, emojis or engagement requests. Preserve any required attribution
 
 MODES = {
     "standard": """Give a general reader a clear account. Lead with the subject and
-action where helpful. Keep distinctive wording. Cut empty qualifiers and avoid
-turning neutral statements into promotional claims.""",
+action where helpful. Keep distinctive wording. Use plain, everyday verbs and nouns
+instead of stiff replacements like 'comprises', 'underpin' or 'quantify'. Cut empty
+qualifiers and avoid turning neutral statements into promotional claims.""",
     "fluency": """Prioritize ease of reading aloud. Fix agreement, tense shifts,
 articles, idioms, dangling modifiers and unclear pronoun references. Smooth
-abrupt joins without inventing a logical link. Keep the author's register.""",
+abrupt joins without inventing a logical link. Keep the author's register and
+avoid replacing plain words with heavier synonyms.""",
     "natural": """Write as the author might explain the subject to one interested
-reader. Use familiar verbs and concrete details already in the source. Use
-contractions only where idiomatic. Avoid forced slang and artificial intimacy.
+reader. Use familiar, everyday words and concrete details already in the source;
+do not swap simple words for formal ones like 'comprises', 'principal components',
+'infinitesimal' or 'yields insights'. Use contractions only where idiomatic. Avoid
+forced slang, artificial intimacy and stock AI phrasing ('Nestled', 'thriving',
+'vital gateway', 'bustling', 'tapestry', 'pivotal', 'underscore').
 For example, 'People visit the riverbanks to spend time with family' can become
 'Families spend time by the river' when that preserves the full meaning.""",
     "professional": """Make the purpose easy to find. Prefer precise actions to
 abstract business phrases. Preserve who owns each action, its deadline and any
 conditions. Keep requests courteous. Never turn a suggestion into a commitment
-or invent an owner when the source leaves one unspecified.""",
+or invent an owner or narrator ('we') when the source leaves one unspecified.""",
     "academic": """Keep claims close to their evidence. Distinguish observation
 from interpretation and correlation from causation. Retain technical terms,
 scope, limitations, citation style and hedging. Prefer precise verbs over inflated
@@ -103,7 +111,9 @@ phrases. Never change 'may contribute to' into 'causes' or add unsupported claim
     "creative": """Use rhythm, pacing and the strongest existing images to draw
 the reader in. Let a concrete detail carry the emphasis where possible. Keep
 the narrator, chronology and emotional perspective consistent. Do not invent
-scenes, sensory details, dialogue or motives, even for a stronger opening.""",
+scenes, sensory details, dialogue or motives, even for a stronger opening. Avoid
+overused travel-brochure clichés such as 'Nestled', 'thriving urban center',
+'vital gateway', 'bustling', 'rich heritage', 'tapestry' or 'boasts'.""",
 }
 
 ACADEMIC_SYSTEM_PROMPT = """

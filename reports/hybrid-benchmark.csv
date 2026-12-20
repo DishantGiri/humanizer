@@ -1,0 +1,7 @@
+config,status,docs_run,failed_count,total_time_ms,reason
+A_llm_only,SKIPPED,0,0,,Live LLM calls disabled (pass --live-llm to execute against configured API keys).
+B_pegasus_only,SKIPPED,0,0,,Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.
+C_humarin_only,SKIPPED,0,0,,Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.
+D_vamsi_only,SKIPPED,0,0,,Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.
+E_local_candidate_selection,SKIPPED,0,0,,Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.
+F_local_with_llm_editorial_review,SKIPPED,0,0,,Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.

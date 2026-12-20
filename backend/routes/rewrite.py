@@ -21,8 +21,10 @@ from ai_checker import AICheckEngine
 from analyzer import analyze
 from cache_limiter import get_cached_rewrite, is_rate_limited, set_cached_rewrite
 from config import (
+    ENABLE_LOCAL_MODELS,
     GEMINI_MODEL,
     GROQ_MODEL,
+    HUMANIZER_ENGINE,
     MAX_INPUT_LENGTH,
     MIN_INPUT_WORDS,
     OPENROUTER_MODEL,
@@ -46,6 +48,8 @@ from services.document_processor import (
     get_memory_snapshot,
     update_job,
 )
+from services.humanizer_engine import HybridHumanizerEngine
+from services.model_manager import get_model_manager
 from services.quality_analyzer import build_quality_analysis
 from services.readability_analyzer import count_prose_words
 from utils import compute_reading_time, compute_word_diff, count_changes, sanitize_input
@@ -196,6 +200,7 @@ class RewriteResponse(BaseModel):
     sentence_changes: list[dict] = Field(default_factory=list)
     paragraph_changes: list[dict] = Field(default_factory=list)
     token_usage: Optional[dict] = None
+    engine_metadata: Optional[dict] = None
     is_markdown: bool = False
     output_format: str = "original"
     short_essay_valid: Optional[bool] = None
@@ -334,10 +339,14 @@ def _execute_rewrite_pipeline(
     _sys_for_hash, _ = _build_sys_prompt("cache_key_probe", request.mode, request.level, preserve_markdown=is_markdown, settings=settings)
     _model_sig = f"{GROQ_MODEL}|{OPENROUTER_MODEL}|{GEMINI_MODEL}"
     prompt_digest = hashlib.sha256(f"{_sys_for_hash}\0{_model_sig}".encode("utf-8")).hexdigest()[:8]
-    cache_mode = f"voice-v7:{prompt_digest}:{request.mode.value}:lvl{level_val}:fmt{settings.output_format}" + (":md" if is_markdown else "")
+    active_engine = (HUMANIZER_ENGINE or "llm").strip().lower()
+    use_hybrid = active_engine in ("hybrid", "local") and ENABLE_LOCAL_MODELS
+    engine_tag = f":{active_engine}" if use_hybrid else ""
+    cache_mode = f"voice-v7:{prompt_digest}{engine_tag}:{request.mode.value}:lvl{level_val}:fmt{settings.output_format}" + (":md" if is_markdown else "")
 
     cached_output = None if custom else get_cached_rewrite(clean_text, cache_mode, level_val)
     token_usage: Optional[dict] = None
+    engine_metadata: Optional[dict] = None
     if cached_output:
         logger.info("Serving rewrite from cache.")
         rewritten = cached_output
@@ -345,13 +354,11 @@ def _execute_rewrite_pipeline(
             on_progress(7, "Loaded cached completion")
     else:
         try:
-            pipeline = get_standard_pipeline()
             target_text = text_body if doc_title else clean_text
 
             chain_kwargs: dict[str, Any] = {
                 "mode": request.mode,
                 "level": request.level,
-                "target_lang": "en",
                 "preserve_markdown": is_markdown,
                 "settings": settings,
                 "notes": notes,
@@ -361,7 +368,18 @@ def _execute_rewrite_pipeline(
             if on_progress is not None:
                 chain_kwargs["on_progress"] = on_progress
 
-            rewritten = pipeline.process(target_text, **chain_kwargs)
+            if use_hybrid:
+                hybrid_res = HybridHumanizerEngine().process(target_text, **chain_kwargs)
+                rewritten = hybrid_res["result"]
+                engine_metadata = hybrid_res.get("engine_metadata")
+            else:
+                pipeline = get_standard_pipeline()
+                chain_kwargs["target_lang"] = "en"
+                rewritten = pipeline.process(target_text, **chain_kwargs)
+                engine_metadata = {
+                    "humanizer_engine": "llm",
+                    "models_used": ["llm_pipeline"],
+                }
             token_usage = get_token_usage()
 
             if doc_title:
@@ -478,6 +496,7 @@ def _execute_rewrite_pipeline(
         sentence_changes=qa["sentence_changes"],
         paragraph_changes=qa["paragraph_changes"],
         token_usage=token_usage,
+        engine_metadata=engine_metadata,
         is_markdown=is_markdown or settings.short_essay,
         output_format=settings.output_format,
         short_essay_valid=matches_short_essay(rewritten) if settings.short_essay else None,
@@ -776,7 +795,12 @@ def rewrite_single_sentence(
 @router.get("/system/metrics")
 def system_metrics():
     """Operational memory and model readiness diagnostics."""
-    return {"memory": get_memory_snapshot(), "status": "ok"}
+    return {
+        "memory": get_memory_snapshot(),
+        "humanizer_engine": HUMANIZER_ENGINE,
+        "local_models": get_model_manager().status(),
+        "status": "ok",
+    }
 
 
 @router.get("/user/history")

@@ -57,6 +57,35 @@ MAX_INPUT_LENGTH: int = 40_000  # characters (supports 2,000-word docs and Enter
 MAX_RETRIES: int = 2
 API_TIMEOUT: int = 55  # Per attempt, within the client timeout for three attempts.
 
+# ── Hybrid Local NLP / Hugging Face Engine Configuration ────────────────────
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+HUMANIZER_ENGINE: str = os.getenv("HUMANIZER_ENGINE", "llm").strip().lower()  # llm | local | hybrid
+ENABLE_LOCAL_MODELS: bool = _env_bool("ENABLE_LOCAL_MODELS", False)
+ENABLE_PEGASUS: bool = _env_bool("ENABLE_PEGASUS", False)
+ENABLE_HUMARIN: bool = _env_bool("ENABLE_HUMARIN", True)
+ENABLE_VAMSI: bool = _env_bool("ENABLE_VAMSI", True)
+MODEL_DEVICE: str = os.getenv("MODEL_DEVICE", "auto").strip().lower()  # auto | cpu | cuda
+MODEL_LAZY_LOADING: bool = _env_bool("MODEL_LAZY_LOADING", True)
+MAX_LOADED_MODELS: int = max(1, int(os.getenv("MAX_LOADED_MODELS", "1")))
+MODEL_CPU_THREADS: int = max(1, int(os.getenv("MODEL_CPU_THREADS", "2")))
+MAX_CANDIDATES: int = max(1, int(os.getenv("MAX_CANDIDATES", "5")))
+INFERENCE_BATCH_SIZE: int = max(1, int(os.getenv("INFERENCE_BATCH_SIZE", "4")))
+MAX_CONCURRENT_INFERENCE: int = max(1, int(os.getenv("MAX_CONCURRENT_INFERENCE", "1")))
+DEFAULT_MODE: str = os.getenv("DEFAULT_MODE", "natural").strip().lower()
+DEFAULT_INTENSITY: str = os.getenv("DEFAULT_INTENSITY", "advanced").strip().lower()
+ENABLE_SEMANTIC_VALIDATION: bool = _env_bool("ENABLE_SEMANTIC_VALIDATION", True)
+ENABLE_FACT_VALIDATION: bool = _env_bool("ENABLE_FACT_VALIDATION", True)
+ENABLE_GRAMMAR_CHECK: bool = _env_bool("ENABLE_GRAMMAR_CHECK", True)
+ENABLE_EDITORIAL_REVIEW: bool = _env_bool("ENABLE_EDITORIAL_REVIEW", True)
+SEMANTIC_MODEL: str = os.getenv("SEMANTIC_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+
 # ── Rewrite Modes ───────────────────────────────────────────────────────────
 
 

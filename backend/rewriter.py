@@ -435,6 +435,7 @@ class TextRewriter:
         2. Tries OpenRouter if configured.
         3. Fallback to Gemini API key pool rotation if all Groq/OpenRouter attempts fail.
         """
+        global _groq_request_counter
         # Give each model one opportunity. Retrying every key on the same busy
         # model used to exhaust the document budget before Gemini could run.
         models = [self.groq_model, self.groq_fallback]
@@ -444,13 +445,22 @@ class TextRewriter:
             for model in dict.fromkeys(models):
                 if not model or not self._available(model):
                     continue
+                # Rotate smoothly across Groq keys (1 attempt per model per call,
+                # preserving the model-level retry-after cooldown and Gemini budget).
+                with _counter_lock:
+                    chosen_slot = _groq_request_counter % len(GROQ_API_KEYS)
+                    _groq_request_counter = (_groq_request_counter + 1) % max(1, len(GROQ_API_KEYS) * 1000)
                 try:
-                    return self._call_groq(
-                        system_prompt, user_prompt, model=model, temperature=temperature,
-                        frequency_penalty=frequency_penalty, presence_penalty=presence_penalty,
+                    return self._call_groq_messages(
+                        [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+                        model=model,
+                        key_idx_override=chosen_slot,
+                        temperature=temperature,
+                        frequency_penalty=frequency_penalty,
+                        presence_penalty=presence_penalty,
                     )
                 except RewriteError as error:
-                    logger.warning("Groq (%s) unavailable (%s).", model, type(error).__name__)
+                    logger.warning("Groq (%s, Key #%d) unavailable (%s).", model, chosen_slot + 1, type(error).__name__)
         if self.openrouter_api_key:
             try:
                 return self._call_openrouter(

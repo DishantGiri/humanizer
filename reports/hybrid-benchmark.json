@@ -1,0 +1,81 @@
+{
+  "generated_at": "2026-12-20T08:12:09.568445+00:00",
+  "environment": {
+    "python": "3.12.3",
+    "torch_transformers_available": false,
+    "device": "cpu",
+    "gpu_available": false,
+    "segmentation_backend": "regex",
+    "memory": {
+      "rss_mb": 70.8,
+      "vms_mb": 440.4
+    },
+    "cpu_percent": 14.6,
+    "model_weights_cached": {
+      "pegasus": false,
+      "humarin": false,
+      "vamsi": false
+    }
+  },
+  "documents": [
+    {
+      "id": "doc_01_general_paragraph",
+      "word_count": 51
+    },
+    {
+      "id": "doc_02_school_essay",
+      "word_count": 86
+    },
+    {
+      "id": "doc_03_university_assignment",
+      "word_count": 252
+    },
+    {
+      "id": "doc_04_research_paper",
+      "word_count": 526
+    },
+    {
+      "id": "doc_05_technology_article",
+      "word_count": 256
+    }
+  ],
+  "local_preprocessing_ms": 19,
+  "configurations": [
+    {
+      "config": "A_llm_only",
+      "status": "SKIPPED",
+      "reason": "Live LLM calls disabled (pass --live-llm to execute against configured API keys).",
+      "results": []
+    },
+    {
+      "config": "B_pegasus_only",
+      "status": "SKIPPED",
+      "reason": "Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.",
+      "results": []
+    },
+    {
+      "config": "C_humarin_only",
+      "status": "SKIPPED",
+      "reason": "Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.",
+      "results": []
+    },
+    {
+      "config": "D_vamsi_only",
+      "status": "SKIPPED",
+      "reason": "Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.",
+      "results": []
+    },
+    {
+      "config": "E_local_candidate_selection",
+      "status": "SKIPPED",
+      "reason": "Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.",
+      "results": []
+    },
+    {
+      "config": "F_local_with_llm_editorial_review",
+      "status": "SKIPPED",
+      "reason": "Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.",
+      "results": []
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>CloakWriter Hybrid Engine Benchmark</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 2rem; color: #1f2937; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+  th, td { border: 1px solid #d1d5db; padding: 0.6rem 0.8rem; text-align: left; font-size: 0.92rem; }
+  th { background: #f3f4f6; }
+  .meta { background: #f9fafb; border: 1px solid #e5e7eb; padding: 1rem; border-radius: 6px; }
+</style>
+</head>
+<body>
+  <h1>CloakWriter Hybrid Engine Benchmark</h1>
+  <div class="meta">
+    <p><strong>Generated:</strong> 2026-12-20T08:12:09.568445+00:00</p>
+    <p><strong>Documents evaluated:</strong> 5</p>
+    <p><strong>PyTorch + Transformers installed:</strong> False |
+       <strong>Device:</strong> cpu |
+       <strong>GPU available:</strong> False |
+       <strong>Segmentation backend:</strong> regex</p>
+    <p><strong>RAM RSS (MB):</strong> 70.8 | <strong>CPU %:</strong> 14.6</p>
+    <p><strong>Baseline local segmentation + validation time (ms):</strong> 19</p>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Configuration</th>
+        <th>Status</th>
+        <th>Docs Run</th>
+        <th>Failed</th>
+        <th>Total Time (ms)</th>
+        <th>Notes</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>A_llm_only</td><td><strong>SKIPPED</strong></td><td>0</td><td>-</td><td>-</td><td>Live LLM calls disabled (pass --live-llm to execute against configured API keys).</td></tr><tr><td>B_pegasus_only</td><td><strong>SKIPPED</strong></td><td>0</td><td>-</td><td>-</td><td>Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.</td></tr><tr><td>C_humarin_only</td><td><strong>SKIPPED</strong></td><td>0</td><td>-</td><td>-</td><td>Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.</td></tr><tr><td>D_vamsi_only</td><td><strong>SKIPPED</strong></td><td>0</td><td>-</td><td>-</td><td>Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.</td></tr><tr><td>E_local_candidate_selection</td><td><strong>SKIPPED</strong></td><td>0</td><td>-</td><td>-</td><td>Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.</td></tr><tr><td>F_local_with_llm_editorial_review</td><td><strong>SKIPPED</strong></td><td>0</td><td>-</td><td>-</td><td>Optional dependencies torch/transformers/sentencepiece are not installed in this Python environment.</td></tr>
+    </tbody>
+  </table>
+  <p style="margin-top:1.5rem;font-size:0.85rem;color:#6b7280;">
+    No scores are fabricated. SKIPPED entries indicate missing optional dependencies, uncached local weights, or unrequested paid/rate-limited LLM API calls.
+  </p>
+</body>
+</html>

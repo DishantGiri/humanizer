@@ -179,16 +179,19 @@ class SevenStageHumanizeEngine:
                             draft = polished
 
                     current = parts[2 * i]
-                    if draft == current or draft == source:
+                    def _norm_ws(t: str) -> str:
+                        return t.replace("\u2011", "-").replace("\u00a0", " ").strip()
+                    if _norm_ws(draft) == _norm_ws(current) or _norm_ws(draft) == _norm_ws(source):
                         if i not in model_edits and (personal or mode == RewriteMode.PARAPHRASE or level_val >= RewriteLevel.ULTRA):
                             issues.append("Rephrase the unchanged passage using the requested style and sentence structure.")
                         continue
 
-                    # In Ultra mode, reject near-verbatim copies on substantial text
+                    # In Ultra mode, reject near-verbatim copies on substantial text so Stage 5 retries
                     if level_val >= RewriteLevel.ULTRA and len(source.split()) >= 25 and i not in model_edits:
-                        lexical_sim = fuzz.ratio(source, draft)
+                        lexical_sim = fuzz.ratio(_norm_ws(source), _norm_ws(draft))
                         if lexical_sim > 90:
                             issues.append("Reconstruct the passage using different sentence architecture while preserving every fact.")
+                            continue
 
                     if calculate_grammar_score(draft)[1] > calculate_grammar_score(current)[1]:
                         issues.append("Fix grammar and incomplete sentences.")
@@ -206,8 +209,13 @@ class SevenStageHumanizeEngine:
                             continue
 
                     delta = cost(draft, source) - cost(current, source)
-                    # Allow generous cost margin on initial model accept & Heavy/Ultra structural rewrites
-                    allowed_delta = 3.5 if (level_val >= RewriteLevel.HEAVY and i not in model_edits) else (0.75 if i not in model_edits else -0.01)
+                    # On initial accept, every factual, grammar, semantic, and novelty gate above
+                    # has already passed; use a generous style-cost ceiling so valid scholarly or
+                    # structural rewrites are never discarded back to unchanged_original.
+                    if i not in model_edits:
+                        allowed_delta = 20.0 if preserve_register else (10.0 if level_val >= RewriteLevel.HEAVY else 3.5)
+                    else:
+                        allowed_delta = -0.01
                     if delta <= allowed_delta:
                         parts[2 * i] = draft
                         model_edits.add(i)
@@ -259,8 +267,15 @@ class SevenStageHumanizeEngine:
                     # Draft already passed all factual, grammar, semantic, and structural checks cleanly.
                     break
                 _emit(on_progress, 7, "Refining sections that need targeted fixes")
+                retry_note = feedback
+                if not model_edits and level_val >= RewriteLevel.HEAVY:
+                    retry_note = (
+                        f"Your previous draft was not accepted ({feedback}). "
+                        "Produce a fresh, thoroughly reworded rewrite of the source text in the requested mode "
+                        "while keeping every fact, actor, number, and meaning intact."
+                    )
                 system, user = build_naturalness_polish_prompt(
-                    "".join(parts), text, mode, level, preserve_markdown, settings, feedback
+                    "".join(parts), text, mode, level, preserve_markdown, settings, retry_note
                 )
                 try:
                     review = self.rewriter._call_llm(
