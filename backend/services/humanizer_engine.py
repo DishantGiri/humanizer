@@ -20,6 +20,7 @@ from services.candidate_selector import select_best_candidate
 from services.document_reconstructor import reconstruct_document, reconstruct_markdown
 from services.editorial_reviewer import EditorialReviewer
 from services.humarin_engine import HumarinParaphraseEngine
+from services.linguistic_transformer import generate_research_candidates
 from services.model_manager import ModelManager, get_model_manager
 from services.pegasus_engine import PegasusParaphraseEngine
 from services.sentence_segmenter import segment_document
@@ -228,6 +229,13 @@ class HybridHumanizerEngine:
             pooled_candidates: Dict[str, List[Dict[str, str]]] = {s: [] for s in eligible_sents}
             model_oversized_counts: Counter[str] = Counter()
             any_model_available = False
+
+            # Include offline research-technique candidates (synonym, word-form, voice, word-order)
+            for s in eligible_sents:
+                rcands = generate_research_candidates(s)
+                if rcands:
+                    pooled_candidates[s].extend(rcands)
+                    any_model_available = True
 
             for adapter in adapters:
                 loader = loaders.get(adapter.model_key) if loaders else None

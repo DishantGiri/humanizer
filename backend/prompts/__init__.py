@@ -1,6 +1,11 @@
 """Prompts package exporting prompt builders and cloakwriter_prompts."""
 
 from prompts.cloakwriter_prompts import ACADEMIC_SYSTEM_PROMPT
+from prompts.research_paraphrasing import (
+    PARAPHRASING_TECHNIQUES,
+    RESEARCH_PARAPHRASING_PROMPT,
+    TECHNIQUE_GUIDE_COMPACT,
+)
 from prompts.cloakwriter_v5 import (
     CLOAKWRITER_MASTER_PROMPT,
     DEFAULT_SETTINGS,
@@ -27,6 +32,9 @@ from services.prompt_manager import (
 __all__ = [
     "ACADEMIC_SYSTEM_PROMPT",
     "CLOAKWRITER_MASTER_PROMPT",
+    "PARAPHRASING_TECHNIQUES",
+    "RESEARCH_PARAPHRASING_PROMPT",
+    "TECHNIQUE_GUIDE_COMPACT",
     "DEFAULT_SETTINGS",
     "EDITING_LEVELS",
     "EDITORIAL_REVIEW_PROMPT",

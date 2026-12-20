@@ -25,6 +25,10 @@ from prompts.cloakwriter_v5 import (
     WRITING_MODES as _V5_WRITING_MODES,
     detect_content_type,
 )
+from prompts.research_paraphrasing import (
+    RESEARCH_PARAPHRASING_PROMPT as _RESEARCH_PARAPHRASING_PROMPT,
+    TECHNIQUE_GUIDE_COMPACT as _TECHNIQUE_GUIDE_COMPACT,
+)
 from rewrite_quality import protected_facts
 from writing import GENERIC, WritingSettings, style_profile
 
@@ -143,9 +147,12 @@ def build_rewrite_prompt(
             f"Mode — {mode_val}\n{v5_mode}\n\n"
             f"Level — {RewriteLevel(level).name.lower()}\n{v5_level}"
         )
-        if mode_val in ("standard", "fluency", "natural"):
+        if mode_val == "paraphrase":
+            system += "\n\n" + _RESEARCH_PARAPHRASING_PROMPT
+        elif mode_val in ("standard", "fluency", "natural"):
             system += (
-                "\n\nPlain, direct wording guide (match or improve the source's readability):\n"
+                "\n\n" + _TECHNIQUE_GUIDE_COMPACT + "\n\n"
+                "Plain, direct wording guide (match or improve the source's readability):\n"
                 "- Prefer everyday words and simple verbs over textbook upgrades.\n"
                 "  Examples: 'has two main parts' (not 'comprises two primary branches'), "
                 "'adds up' (not 'aggregates'), 'measure' (not 'quantify'), 'tiny pieces' (not 'infinitesimal'), "
