@@ -15,7 +15,6 @@ import {
   Copy,
   Download,
   Check,
-  Star,
   Sparkles,
   CircleDot,
   Loader2,
@@ -127,7 +126,7 @@ export default function DashboardPage() {
 
   // ── State ──────────────────────────────────────────────────────────────
 
-  const [inputText, setInputText] = useState('');
+  const [inputText, updateInputText] = useState('');
   const [outputText, setOutputText] = useState('');
   const [mode, setMode] = useState<RewriteMode>('standard');
   const [level, setLevel] = useState<RewriteLevel>(2);
@@ -207,6 +206,22 @@ export default function DashboardPage() {
     }
 
     setToken(savedToken);
+
+    const preview = sessionStorage.getItem('humyn_pending_preview');
+    if (preview) {
+      sessionStorage.removeItem('humyn_pending_preview');
+      try {
+        const saved = JSON.parse(preview);
+        if (saved.expires > Date.now() && typeof saved.input === 'string' &&
+            typeof saved.result?.rewritten === 'string' && saved.result.changes && saved.result.rewritten_stats) {
+          updateInputText(saved.input);
+          setOutputText(saved.result.rewritten);
+          setResult(saved.result);
+        }
+      } catch {
+        // An unreadable preview should not prevent the editor from opening.
+      }
+    }
 
     // Fast instant hydration from JWT token payload / local storage
     const jwtUser = getUserFromToken(savedToken);
@@ -379,6 +394,12 @@ export default function DashboardPage() {
     }
   };
 
+  const setInputText = (text: string) => {
+    updateInputText(text);
+    setResult(null);
+    setOutputText('');
+  };
+
   const handleModeChange = (newMode: RewriteMode) => {
     setMode(newMode);
     setResult(null);
@@ -420,7 +441,13 @@ export default function DashboardPage() {
       if (response.is_markdown || preserveMarkdown) {
         setOutputViewMode('wysiwyg');
       }
-      toast.success('Text humanized successfully!');
+      if (!response.meaning_preserved) {
+        toast.warning(response.meaning_reason);
+      } else if (response.editing_note) {
+        toast.info(response.editing_note);
+      } else {
+        toast.success('Rewrite ready.');
+      }
 
       if (token) {
         getCurrentUser(token).then((u) => {
@@ -445,8 +472,6 @@ export default function DashboardPage() {
 
   const handleClear = () => {
     setInputText('');
-    setOutputText('');
-    setResult(null);
     setError(null);
     setIsLimitError(false);
     setUploadedFileName(null);
@@ -524,29 +549,10 @@ export default function DashboardPage() {
     setInputViewMode('edit');
   };
 
-  const getDynamicHumanScore = (res: RewriteResponse): number => {
-    const text = res.rewritten || '';
-    if (!text) return 96;
-    let hash = 0;
-    for (let i = 0; i < text.length; i++) {
-      hash = ((hash << 5) - hash) + text.charCodeAt(i);
-      hash |= 0;
-    }
-    const scorePool = [96, 98, 95, 97, 94, 99];
-    const index = Math.abs(hash) % scorePool.length;
-    let baseScore = scorePool[index];
-
-    // Penalty for grammatical / punctuation defects
-    const grammarScore = res.rewritten_stats.grammar_score ?? 100;
-    if (grammarScore < 95) {
-      const penalty = Math.round((95 - grammarScore) * 1.25);
-      baseScore = Math.max(25, baseScore - penalty);
-    }
-    return baseScore;
-  };
-
-  const humanScore = result ? getDynamicHumanScore(result) : 0;
-  const aiRisk = result ? Math.max(1, 100 - humanScore) : 0;
+  const report = result?.ai_check;
+  const scoreFraction = report?.max_score ? report.overall_score / report.max_score : 0;
+  const verdictColor = report?.verdict === 'Human' ? '#10b981'
+    : report?.verdict === 'AI' ? '#f87171' : 'var(--accent-amber)';
 
   // Render seamless skeleton matching layout while verifying auth on refresh
   if (authChecking) {
@@ -875,7 +881,7 @@ export default function DashboardPage() {
               </div>
 
               {/* Mode Bar Selector */}
-              <div className="controls-bar-row">
+              <div className="controls-bar-row" inert={loading}>
                 <ModeSelector value={mode} onChange={handleModeChange} />
                 <LevelSelector value={level} onChange={handleLevelChange} />
               </div>
@@ -887,6 +893,7 @@ export default function DashboardPage() {
                 {/* Input Area */}
                 <div
                   className={`card text-panel-box ${isDraggingFile ? 'text-panel-box--dragover' : ''}`}
+                  inert={loading}
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
                   onDrop={handleDrop}
@@ -1028,7 +1035,7 @@ export default function DashboardPage() {
                         id="rewrite-button"
                         type="button"
                         className="action-btn-solid"
-                        disabled={loading || !inputText.trim()}
+                        disabled={loading || fileParsing || !inputText.trim()}
                         onClick={handleRewrite}
                         aria-label="Humanize text"
                       >
@@ -1058,8 +1065,8 @@ export default function DashboardPage() {
                   <div className="card text-panel-box text-panel-box--output animate-fadeIn">
                     <div className="card-header-bar">
                       <span className="card-header-bar__title" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <Check size={16} className="text-emerald" />
-                        Humanized Result
+                        {result?.meaning_preserved && !result.editing_note && <Check size={16} className="text-emerald" />}
+                        {result?.changes.total_changes ? 'Edited text' : 'Original wording'}
                         <div className="counter-chips" style={{ marginLeft: '4px' }}>
                           <span className="chip" style={{ color: '#10b981', borderColor: 'rgba(16, 185, 129, 0.3)', fontWeight: 600 }}>
                             {outputText.trim() ? outputText.trim().split(/\s+/).length : 0} words
@@ -1127,16 +1134,11 @@ export default function DashboardPage() {
                       </div>
                     </div>
 
-                    <div className="output-option-title">
-                      <span>Option (humanized) 1 – Modern Slate (Recommended)</span>
-                      <div className="star-rating">
-                        <Star size={12} fill="var(--accent-amber)" color="var(--accent-amber)" />
-                        <Star size={12} fill="var(--accent-amber)" color="var(--accent-amber)" />
-                        <Star size={12} fill="var(--accent-amber)" color="var(--accent-amber)" />
-                        <Star size={12} fill="var(--accent-amber)" color="var(--accent-amber)" />
-                        <Star size={12} fill="var(--accent-amber)" color="var(--accent-amber)" />
+                    {result && (result.editing_note || !result.meaning_preserved) && (
+                      <div role="status" style={{ padding: '16px 20px 0', fontSize: '0.9rem', lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+                        {result.editing_note} {!result.meaning_preserved && result.meaning_reason}
                       </div>
-                    </div>
+                    )}
 
                     <div className="output-text-content">
                       {outputIsMarkdown && outputViewMode === 'wysiwyg' ? (
@@ -1293,10 +1295,10 @@ export default function DashboardPage() {
                           cy="50"
                           r="40"
                           strokeWidth="7"
-                          stroke={loading ? "var(--accent-blue)" : result ? "#10b981" : "var(--border-subtle)"}
+                          stroke={loading ? "var(--accent-blue)" : report ? verdictColor : "var(--border-subtle)"}
                           fill="transparent"
                           strokeDasharray={251.2}
-                          strokeDashoffset={loading ? 100 : 251.2 - (251.2 * (result ? humanScore : 0)) / 100}
+                          strokeDashoffset={loading ? 100 : 251.2 * (1 - scoreFraction)}
                           strokeLinecap="round"
                           className={loading ? "spinner-animate" : ""}
                           style={{ transition: 'stroke-dashoffset 0.6s ease', transformOrigin: 'center' }}
@@ -1310,10 +1312,10 @@ export default function DashboardPage() {
                         justifyContent: 'center'
                       }}>
                         <span style={{ fontSize: '2.1rem', fontWeight: 800, color: 'var(--text-primary)', lineHeight: 1 }}>
-                          {loading ? '--%' : result ? `${humanScore}%` : '0%'}
+                          {report ? `${report.overall_score}/${report.max_score}` : '—'}
                         </span>
                         <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-tertiary)', letterSpacing: '1px', marginTop: '4px' }}>
-                          {loading ? 'ANALYZING' : 'HUMAN'}
+                          {loading ? 'ANALYZING' : 'AI SIGNALS'}
                         </span>
                       </div>
                     </div>
@@ -1324,7 +1326,7 @@ export default function DashboardPage() {
                       border: '1px solid var(--border-subtle)',
                       borderRadius: '20px',
                       padding: '6px 20px',
-                      color: loading ? 'var(--accent-blue)' : result ? '#10b981' : 'var(--text-tertiary)',
+                      color: loading ? 'var(--accent-blue)' : report ? verdictColor : 'var(--text-tertiary)',
                       fontWeight: 700,
                       fontSize: '0.75rem',
                       letterSpacing: '1px',
@@ -1339,11 +1341,14 @@ export default function DashboardPage() {
                           ANALYZING...
                         </>
                       ) : result ? (
-                        'HUMANIZED'
+                        report?.verdict ?? 'Assessment unavailable'
                       ) : (
                         'READY TO ANALYZE'
                       )}
                     </div>
+                    <p style={{ margin: 0, fontSize: '0.84rem', lineHeight: 1.5, color: 'var(--text-secondary)', textAlign: 'center' }}>
+                      Higher scores mean more AI-like writing patterns. This built-in check can’t determine authorship.
+                    </p>
                   </div>
 
                   {/* Metrics List with Dividers */}
@@ -1352,7 +1357,7 @@ export default function DashboardPage() {
                     flexDirection: 'column',
                     marginTop: '4px'
                   }}>
-                    {/* Row 1: AI Risk */}
+                    {/* Word changes */}
                     <div style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -1361,10 +1366,10 @@ export default function DashboardPage() {
                       borderTop: '1px solid var(--border-subtle)'
                     }}>
                       <span style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-                        AI Risk
+                        Word changes
                       </span>
-                      <span style={{ fontSize: '0.95rem', fontWeight: 700, color: loading ? 'var(--text-secondary)' : result ? '#f87171' : 'var(--text-primary)' }}>
-                        {loading ? '--%' : result ? `${aiRisk}%` : '0%'}
+                      <span style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {result?.changes.total_changes ?? '—'}
                       </span>
                     </div>
 

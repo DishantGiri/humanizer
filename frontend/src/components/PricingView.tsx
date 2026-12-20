@@ -220,7 +220,7 @@ export default function PricingView({
                 <Check size={16} /> 400 words per input
               </li>
               <li className="pricing-feature-item">
-                <Check size={16} /> Standard Bypass Pipeline
+                <Check size={16} /> Standard rewriting
               </li>
               <li className="pricing-feature-item">
                 <Check size={16} /> Basic Processing Speed
@@ -293,7 +293,7 @@ export default function PricingView({
               <span className="pricing-card-price-period">Per month</span>
             </div>
             <p className="pricing-card-description">
-              Advanced anti-AI bypass for professionals, essays & articles.
+              Edit longer reports, essays and articles.
             </p>
 
             <div style={{ marginBottom: '28px' }}>
@@ -328,7 +328,7 @@ export default function PricingView({
                 <Check size={16} /> Advanced Humanization Engine
               </li>
               <li className="pricing-feature-item">
-                <Check size={16} /> High AI Detector Bypass Rate
+                <Check size={16} /> Built-in writing analysis
               </li>
               <li className="pricing-feature-item">
                 <Check size={16} /> Tone & Flow Controls
@@ -376,7 +376,7 @@ export default function PricingView({
                 <Check size={16} /> 5,000 words per input
               </li>
               <li className="pricing-feature-item">
-                <Check size={16} /> Maximum Detection Bypass
+                <Check size={16} /> Side-by-side change review
               </li>
               <li className="pricing-feature-item">
                 <Check size={16} /> Priority Processing Queue

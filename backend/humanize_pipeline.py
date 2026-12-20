@@ -6,12 +6,14 @@ import time
 from functools import lru_cache
 
 from ai_checker import AICheckEngine
-from config import RewriteLevel, RewriteMode
+from config import MAX_RETRIES, RewriteLevel, RewriteMode
+from analyzer import calculate_grammar_score
 from humanizer import extract_final_output, humanize
 from markdown_handler import humanize_markdown_document
 from plain_language import sentences
 from prompts import build_naturalness_polish_prompt
-from rewriter import TextRewriter
+from rewriter import TextRewriter, generation_budget
+from writing import WritingSettings, style_profile
 from rewrite_quality import candidate_issue, consistency_issue, reading_cost
 
 logger = logging.getLogger(__name__)
@@ -41,10 +43,12 @@ class StandardHumanizePipeline:
     def __init__(self, rewriter: TextRewriter | None = None, **kwargs):
         self.rewriter = rewriter or TextRewriter()
 
+    @generation_budget()
     def run_standard_chain(
         self, text: str, target_lang: str = "en", mode: RewriteMode = RewriteMode.STANDARD,
         level: RewriteLevel = RewriteLevel.MODERATE, apply_detection_feedback: bool = True,
-        preserve_markdown: bool = False,
+        preserve_markdown: bool = False, settings: WritingSettings | None = None,
+        notes: list[str] | None = None,
     ) -> dict:
         if not text or not text.strip():
             return {"result": text, "steps": [], "processing_time_ms": 0, "ai_report": None}
@@ -53,66 +57,106 @@ class StandardHumanizePipeline:
         mode, level = RewriteMode(mode), RewriteLevel(level)
         intensity = {1: 0.4, 2: 0.7, 3: 1.0}[level]
         simple = mode in (RewriteMode.SIMPLE, RewriteMode.CONCISE)
-        parts = _BREAK.split(text.strip())
+        settings = settings or WritingSettings()
+        personal = mode == RewriteMode.PERSONAL
+        profile = style_profile("\n".join(settings.writing_samples)) if personal else None
+        flexible = mode == RewriteMode.ADVANCED and not preserve_markdown
+        parts = [text.strip()] if flexible else _BREAK.split(text.strip())
         originals = parts[::2]
         steps = []
 
-        # Markdown has already been parsed into prose and protected tokens by process().
-        def edit(prose: str) -> str:
-            return humanize(prose, intensity=intensity, mode=mode.value)
+        def local_edit(source: str) -> str:
+            if settings.language and not settings.language.lower().startswith(("en", "english")):
+                return source
+            style, strength = mode.value, intensity
+            if profile:
+                style = "natural" if profile["contractions"] else "standard"
+                strength = 1.0 if profile["average_sentence_words"] <= 14 else 0.4
+            edited = humanize(source, intensity=strength, mode=style)
+            if settings.changed_keyword(source, edited) or consistency_issue(source, edited):
+                return source
+            return edited
+
+        def cost(prose: str, source: str) -> float:
+            score = reading_cost(prose, simple)
+            stats = style_profile(prose)
+            score += 2 * len(stats["generic_phrases"])
+            if profile:
+                score += min(3, abs(stats["average_sentence_words"] - profile["average_sentence_words"]) / 5)
+            if settings.word_count:
+                target = settings.word_count * len(source.split()) / len(text.split())
+                score += min(4, 4 * abs(len(prose.split()) - target) / max(target, 1))
+            return score
 
         model_edits = set()
         for i, source in enumerate(originals):
-            local = edit(source)
-            if not consistency_issue(source, local):
-                parts[2 * i] = local
+            parts[2 * i] = local_edit(source)
 
-        def consider(raw: str, stage: str) -> None:
-            if not isinstance(raw, str):
-                return
-            drafts = _BREAK.split(extract_final_output(raw).replace("\r\n", "\n"))[::2]
-            accepted = 0
-            if len(drafts) == len(originals):
+        def consider(raw: str, stage: str) -> str:
+            clean = extract_final_output(raw) if isinstance(raw, str) else ""
+            drafts = [clean] if flexible else _BREAK.split(clean.replace("\r\n", "\n"))[::2]
+            issues = []
+            if len(drafts) != len(originals):
+                issues.append("Keep every paragraph in its original position.")
+            else:
                 for i, (source, draft) in enumerate(zip(originals, drafts)):
-                    if candidate_issue(source, draft):
+                    problem = candidate_issue(source, draft)
+                    if settings.changed_keyword(source, draft):
+                        problem = "Restore the exact protected keywords."
+                    if settings.copied_sample(source, draft):
+                        problem = "Remove wording copied from the style references."
+                    if problem:
+                        issues.append(problem)
                         continue
-                    cleaned = edit(draft)
-                    if not consistency_issue(draft, cleaned):
-                        draft = cleaned
+                    if not personal:
+                        polished = local_edit(draft)
+                        if not candidate_issue(source, polished):
+                            draft = polished
                     current = parts[2 * i]
                     if draft == current or draft == source:
                         continue
-                    # On a tie, prefer the first model edit over the local copy,
-                    # but don't keep churning a good draft in later passes.
-                    delta = reading_cost(draft, simple) - reading_cost(current, simple)
-                    if delta < 0 or (delta == 0 and i not in model_edits):
+                    if calculate_grammar_score(draft)[1] > calculate_grammar_score(current)[1]:
+                        issues.append("Fix grammar and incomplete sentences.")
+                        continue
+                    delta = cost(draft, source) - cost(current, source)
+                    if delta <= (0.75 if i not in model_edits else -0.01):
                         parts[2 * i] = draft
                         model_edits.add(i)
-                        accepted += 1
+                    else:
+                        issues.append("Simplify crowded sentences and remove generic wording.")
             output = "".join(parts)
-            steps.append({"step": len(steps) + 1, "engine": stage, "accepted": accepted,
-                          "output": output, "length": len(output)})
+            if settings.word_count and abs(len(output.split()) - settings.word_count) > 0.1 * settings.word_count:
+                issues.append("Move closer to the word count without adding or dropping facts.")
+            steps.append({"step": len(steps) + 1, "engine": stage, "output": output, "length": len(output)})
+            return " ".join(dict.fromkeys(issues))
 
         try:
-            raw = self.rewriter.rewrite(text, mode, level, preserve_markdown=preserve_markdown)
+            options = {"settings": settings} if settings.model_dump(exclude_defaults=True) else {}
+            raw = self.rewriter.rewrite(text, mode, level, preserve_markdown=preserve_markdown, **options)
         except Exception as error:
             logger.info("Using local plain-language edit (%s).", type(error).__name__)
             steps.append({"step": 1, "engine": "Local editor", "output": "".join(parts),
                           "length": sum(map(len, parts))})
+            if notes is not None:
+                notes.append("The model was unavailable. Only local editing rules ran. Try again later for a model rewrite.")
         else:
-            consider(raw, "First draft")
-            # Light edits need only one call. Review other drafts against the
-            # source, including any paragraphs the first pass could not preserve.
-            if level != RewriteLevel.LIGHT:
+            feedback = consider(raw, "First draft")
+            for attempt in range(MAX_RETRIES):
+                if not feedback and (attempt or level != RewriteLevel.HEAVY):
+                    break
                 system, user = build_naturalness_polish_prompt(
-                    "".join(parts), text, mode, level, preserve_markdown
+                    "".join(parts), text, mode, level, preserve_markdown, settings, feedback
                 )
                 try:
-                    consider(self.rewriter._call_llm(
+                    review = self.rewriter._call_llm(
                         system, user, temperature=0.35, frequency_penalty=0.0, presence_penalty=0.0,
-                    ), "Clarity review")
+                    )
                 except Exception as error:
-                    logger.info("Keeping first edit (%s).", type(error).__name__)
+                    logger.info("Keeping earlier edit (%s).", type(error).__name__)
+                    break
+                feedback = consider(review, "Clarity review")
+            if not model_edits and notes is not None and "".join(parts) != text:
+                notes.append("The model draft offered no safe improvement over the local edit. The local edit was kept.")
 
         result = "".join(parts)
         # Detector scores are diagnostic only. Never sacrifice meaning to lower a score.
@@ -123,44 +167,47 @@ class StandardHumanizePipeline:
     def process(
         self, text: str, mode: RewriteMode = RewriteMode.STANDARD,
         level: RewriteLevel = RewriteLevel.MODERATE, target_lang: str = "en",
-        preserve_markdown: bool = False,
+        preserve_markdown: bool = False, settings: WritingSettings | None = None,
+        notes: list[str] | None = None,
     ) -> str:
         if not text or not text.strip():
             return text
 
-        def rewrite(chunk: str) -> str:
+        def rewrite(chunk: str, structured: bool = False) -> str:
             return self.run_standard_chain(
                 chunk, target_lang, mode, level, apply_detection_feedback=False,
-                preserve_markdown=preserve_markdown,
+                preserve_markdown=structured, settings=settings, notes=notes,
             )["result"]
 
-        if preserve_markdown:
-            return humanize_markdown_document(text, rewrite)
-
-        lines = text.split("\n")
-        if any(_LIST.match(line) for line in lines):
-            for i, line in enumerate(lines):
+        # Collect only editable prose, then render with the same parser. Protected
+        # headings, links, code and list prefixes never become model output.
+        def render(edit):
+            if preserve_markdown:
+                return humanize_markdown_document(text, edit)
+            output = []
+            for line in text.split("\n"):
                 match = _LIST.match(line)
                 prefix, body = match.groups() if match else ("", line)
-                if len(body.split()) >= 3:
-                    lines[i] = prefix + rewrite(body)
-            return "\n".join(lines)
+                output.append(prefix + edit(body) if len(body.split()) >= 3 else line)
+            return "\n".join(output)
 
-        # Batch nearby paragraphs for context. Keep original whitespace between
-        # batches. Large single paragraphs can be divided at sentence boundaries.
-        if level != RewriteLevel.LIGHT and len(text.split()) >= 130:
+        if preserve_markdown or any(_LIST.match(line) for line in text.split("\n")):
+            chunks = []
+            def collect(chunk):
+                chunks.append(chunk)
+                return chunk
+            render(collect)
+            if not chunks:
+                return text
+            revised = _BREAK.split(rewrite("\n\n".join(chunks), structured=True))[::2]
+            if len(revised) != len(chunks):
+                return text
+            edits = iter(revised)
+            return render(lambda _: next(edits))
+
+        if level != RewriteLevel.LIGHT and mode != RewriteMode.PERSONAL:
             text = _readable_paragraphs(text)
-        blocks = _BREAK.split(text)
-        start, words = 0, 0
-        output = []
-        for i in range(0, len(blocks), 2):
-            size = len(blocks[i].split())
-            if words and words + size > 400:
-                output.extend([rewrite("".join(blocks[start:i - 1])), blocks[i - 1]])
-                start, words = i, 0
-            words += size
-        output.append(rewrite("".join(blocks[start:])))
-        return "".join(output)
+        return rewrite(text)
 
 
 @lru_cache(maxsize=1)

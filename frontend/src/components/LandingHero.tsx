@@ -25,6 +25,7 @@ import {
   Type,
 } from 'lucide-react';
 
+import { rewriteText, type RewriteResponse } from '@/lib/api';
 import Logo from '@/components/Logo';
 import ThemeToggle from '@/components/ThemeToggle';
 import { useTheme } from '@/hooks/useTheme';
@@ -52,7 +53,12 @@ export default function LandingHero({
   const router = useRouter();
   const [demoText, setDemoText] = useState('');
   const [demoHasHumanized, setDemoHasHumanized] = useState(false);
-  const [demoOutput, setDemoOutput] = useState<{ firstHalf: string; secondHalf: string } | null>(null);
+  const [demoOutput, setDemoOutput] = useState<RewriteResponse | null>(null);
+  const demoReport = demoOutput?.ai_check;
+  const preview = demoOutput?.rewritten.trim() ?? '';
+  const sentences = preview.split(/(?<=[.!?])\s+/);
+  const parts = sentences.length > 1 ? sentences : preview.split(/\s+/);
+  const mid = Math.ceil(parts.length / 2);
   const [demoError, setDemoError] = useState<string | null>(null);
   const [demoIsLoading, setDemoIsLoading] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(null);
@@ -85,32 +91,32 @@ export default function LandingHero({
     {
       question: 'What is CloakWriter AI?',
       answer:
-        'CloakWriter is an advanced AI text humanizer designed to rewrite AI-generated content (from ChatGPT, Claude, Gemini, etc.) into natural, human-sounding prose that bypasses leading AI detectors like Turnitin, ZeroGPT, CopyLeaks, and GPTZero.',
+        'CloakWriter edits drafts for clarity, tone and flow. You can compare the result with your original and keep the changes you like.',
     },
     {
-      question: 'How does CloakWriter bypass AI detectors?',
+      question: 'Can CloakWriter guarantee a human verdict?',
       answer:
-        'Unlike simple synonym swappers, CloakWriter restructures sentence cadences, adjusts burstiness and perplexity, and eliminates repetitive machine phrasing patterns that AI detectors flag.',
+        'No. Our built-in checker looks at writing patterns. External detectors can disagree, and a score cannot establish who wrote a passage.',
     },
     {
       question: 'Will my humanized text be flagged for plagiarism?',
       answer:
-        'No. CloakWriter produces 100% original, plagiarism-free rewrites while preserving your core message, intended tone, and vocabulary quality.',
+        'Rewriting does not check for plagiarism. Keep citations and verify quotations against the original sources.',
     },
     {
       question: 'What rewrite levels does CloakWriter offer?',
       answer:
-        'CloakWriter provides three distinct rewrite intensity levels: Light (minor polish), Moderate (balanced restructuring), and Heavy (deep natural rewriting for strict AI detectors like Turnitin).',
+        'Light fixes small problems, Moderate rephrases wordy sentences, and Heavy allows more restructuring.',
     },
     {
       question: 'Is my text stored or shared with third parties?',
       answer:
-        'Your privacy is paramount. CloakWriter never sells or shares your text with third parties, and all processed text is kept strictly confidential in your secure account history.',
+        'The editor sends drafts to model providers for rewriting. It may cache results and saves completed edits in your account history when you are signed in.',
     },
     {
-      question: 'What happens when AI detectors update their algorithms?',
+      question: 'What does the score mean?',
       answer:
-        'Our engineering team continuously monitors and fine-tunes our underlying natural language models to ensure CloakWriter stays ahead of all major AI detector model updates.',
+        'The checker scores nine writing patterns from 0 to 3 each. A higher total means it found more AI-like patterns. The maximum is 27.',
     },
     {
       question: 'Is there a free plan available?',
@@ -143,63 +149,13 @@ export default function LandingHero({
   const wordCount = demoText.trim() ? demoText.trim().split(/\s+/).filter(Boolean).length : 0;
   const charCount = demoText.length;
 
-  const fallbackHumanize = (input: string): string => {
-    let text = input.trim();
-    const replacements: [RegExp, string][] = [
-      [/\bThe implementation of\b/gi, 'Putting in place'],
-      [/\bstrategic initiatives\b/gi, 'these core plans'],
-      [/\bfacilitates\b/gi, 'helps create'],
-      [/\boptimal synergy\b/gi, 'better teamwork'],
-      [/\bacross operations\b/gi, 'throughout the team'],
-      [/\bdelve into\b/gi, 'explore'],
-      [/\bdelving into\b/gi, 'exploring'],
-      [/\btestament to\b/gi, 'proof of'],
-      [/\butilize\b/gi, 'use'],
-      [/\butilizing\b/gi, 'using'],
-      [/\bfurthermore\b/gi, 'also'],
-      [/\bmoreover\b/gi, 'in addition'],
-      [/\bin conclusion\b/gi, 'all in all'],
-      [/\bto summarize\b/gi, 'basically'],
-      [/\bfostering\b/gi, 'building'],
-      [/\bparadigm shift\b/gi, 'major change'],
-      [/\bsynergy\b/gi, 'teamwork'],
-      [/\bimperative\b/gi, 'key priority'],
-      [/\bcrucial role\b/gi, 'big part'],
-      [/\bpivotal\b/gi, 'central'],
-      [/\bholistic approach\b/gi, 'complete strategy'],
-      [/\bbeacons of\b/gi, 'examples of'],
-      [/\bmyriad of\b/gi, 'plenty of'],
-      [/\bplethora of\b/gi, 'lots of'],
-      [/\bseamlessly integrate\b/gi, 'easily combine'],
-      [/\bexpedite\b/gi, 'speed up'],
-      [/\boptimize\b/gi, 'improve'],
-      [/\bmitigate\b/gi, 'reduce'],
-      [/\bleverage\b/gi, 'take advantage of'],
-      [/\bleveraging\b/gi, 'using'],
-      [/\bin order to\b/gi, 'to'],
-      [/\bit is important to note that\b/gi, 'notably,'],
-      [/\bit should be emphasized that\b/gi, 'keep in mind that'],
-      [/\bdue to the fact that\b/gi, 'because'],
-    ];
-
-    replacements.forEach(([regex, replacement]) => {
-      text = text.replace(regex, replacement);
-    });
-
-    if (text === input.trim()) {
-      text = 'In simple terms, ' + input.trim().replace(/\bis\b/g, 'turns out to be');
-    }
-
-    return text;
-  };
-
   const handleHumanizeDemo = async () => {
     if (!demoText.trim() || demoIsLoading) return;
 
-    // Strict 1 demo check per session/IP from localStorage
+    // Retain the guest preview limit across reloads.
     const hasUsedDemo = typeof window !== 'undefined' && localStorage.getItem('humyn_demo_used_v1') === 'true';
     if (demoHasHumanized || hasUsedDemo) {
-      router.push('/login');
+      router.push(isAuthenticated ? '/dashboard' : '/login');
       return;
     }
 
@@ -210,87 +166,45 @@ export default function LandingHero({
     }
 
     if (wordCount > 100) {
-      setDemoError('Demo is limited to 40-100 words. Please shorten your text or log in for unlimited humanization.');
+      setDemoError('Please enter 40–100 words for the demo or log in to edit a longer text.');
       return;
-    }
-
-    // Mark demo as used in localStorage immediately to prevent token abuse
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('humyn_demo_used_v1', 'true');
     }
 
     setDemoError(null);
     setDemoIsLoading(true);
-
     try {
-      // Call backend FastAPI endpoint with low model level (level: 1)
-      const res = await fetch('http://localhost:8000/api/rewrite', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          text: demoText.trim(),
-          mode: 'native',
-          level: 1,
-        }),
-      });
-
-      let fullRewritten = '';
-
-      if (res.ok) {
-        const data = await res.json();
-        fullRewritten = data.rewritten || fallbackHumanize(demoText.trim());
-      } else {
-        fullRewritten = fallbackHumanize(demoText.trim());
+      const data = await rewriteText({ text: demoText.trim(), mode: 'standard', level: 2 });
+      if (!data.rewritten?.trim() || !data.changes.total_changes) {
+        setDemoError(data.editing_note || 'No edits were made. Try a different passage.');
+        return;
       }
-
-      fullRewritten = fullRewritten.trim();
-
-      const sentences = fullRewritten.split(/(?<=[.!?])\s+/);
-      let firstHalf = '';
-      let secondHalf = '';
-
-      if (sentences.length > 1) {
-        const mid = Math.ceil(sentences.length / 2);
-        firstHalf = sentences.slice(0, mid).join(' ');
-        secondHalf = sentences.slice(mid).join(' ');
-      } else {
-        const words = fullRewritten.split(/\s+/);
-        const mid = Math.ceil(words.length / 2);
-        firstHalf = words.slice(0, mid).join(' ');
-        secondHalf = words.slice(mid).join(' ');
+      setDemoOutput(data);
+      if (!data.editing_note && data.meaning_preserved) {
+        setDemoHasHumanized(true);
+        localStorage.setItem('humyn_demo_used_v1', 'true');
       }
-
-      setDemoOutput({ firstHalf, secondHalf });
-      setDemoHasHumanized(true);
-    } catch (err) {
-      const fallback = fallbackHumanize(demoText.trim());
-      const sentences = fallback.split(/(?<=[.!?])\s+/);
-      let firstHalf = '';
-      let secondHalf = '';
-      if (sentences.length > 1) {
-        const mid = Math.ceil(sentences.length / 2);
-        firstHalf = sentences.slice(0, mid).join(' ');
-        secondHalf = sentences.slice(mid).join(' ');
-      } else {
-        const words = fallback.split(/\s+/);
-        const mid = Math.ceil(words.length / 2);
-        firstHalf = words.slice(0, mid).join(' ');
-        secondHalf = words.slice(mid).join(' ');
-      }
-      setDemoOutput({ firstHalf, secondHalf });
-      setDemoHasHumanized(true);
+    } catch (error) {
+      setDemoError(error instanceof Error && error.message !== 'Failed to fetch'
+        ? error.message : 'Could not reach the editor. Please try again.');
     } finally {
       setDemoIsLoading(false);
     }
   };
 
+  const openPreview = () => {
+    if (!demoOutput) return;
+    // Preserve this result through sign-in without requesting a second rewrite.
+    sessionStorage.setItem('humyn_pending_preview', JSON.stringify({
+      input: demoText.trim(), result: demoOutput, expires: Date.now() + 15 * 60_000,
+    }));
+    router.push(isAuthenticated ? '/dashboard' : '/login');
+  };
+
   const handleClear = () => {
+    sessionStorage.removeItem('humyn_pending_preview');
     setDemoText('');
     setDemoError(null);
     setDemoOutput(null);
-    setDemoHasHumanized(false);
   };
 
   return (
@@ -366,7 +280,7 @@ export default function LandingHero({
                   'ratingCount': '1280',
                 },
                 'description':
-                  'CloakWriter AI is an advanced AI text humanizer that converts ChatGPT, Claude, and Gemini outputs into natural human prose to bypass Turnitin, ZeroGPT, and CopyLeaks.',
+                  'CloakWriter edits AI drafts for clarity, tone and flow.',
               },
               {
                 '@type': 'FAQPage',
@@ -397,13 +311,13 @@ export default function LandingHero({
               </div>
 
               <h1 className="landing-hero__title">
-                Humanize AI Text &amp;
+                Humanize AI Text
                 <br />
-                Bypass AI Detection
+                In Your Own Style
               </h1>
 
               <p className="landing-hero__subtitle">
-                Transform ChatGPT, Claude, and Gemini content into authentic, human-written text. Bypass Turnitin, ZeroGPT, CopyLeaks, and GPTZero effortlessly.
+                Turn a rough draft into clear, natural prose. Choose a tone and compare each change with your original.
               </p>
 
               <div className="landing-hero__actions">
@@ -414,22 +328,12 @@ export default function LandingHero({
               </div>
 
               <div className="landing-hero__proof">
-                <div className="landing-hero__proof-badge">
-                  <img src="/turnitin-icon.png" alt="Turnitin" className="landing-hero__proof-logo" />
-                  <span>Turnitin Safe</span>
-                </div>
-                <div className="landing-hero__proof-badge">
-                  <img src="/zerogpt-icon.png" alt="ZeroGPT" className="landing-hero__proof-logo" />
-                  <span>ZeroGPT Bypass</span>
-                </div>
-                <div className="landing-hero__proof-badge">
-                  <img src="/copyleaks-icon.png" alt="CopyLeaks" className="landing-hero__proof-logo" />
-                  <span>CopyLeaks Clean</span>
-                </div>
-                <div className="landing-hero__proof-badge">
-                  <img src="/gptzero-icon.png" alt="GPTZero" className="landing-hero__proof-logo" />
-                  <span>GPTZero 100% Human</span>
-                </div>
+                {['5 writing styles', '3 editing levels', 'Markdown support'].map(feature => (
+                  <div key={feature} className="landing-hero__proof-badge">
+                    <Check size={14} />
+                    <span>{feature}</span>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -444,7 +348,7 @@ export default function LandingHero({
                   </div>
                   <div className="landing-hero__card-engine">
                     <Sparkles size={13} className="text-accent" />
-                    <span>CloakWriter Engine v2.4</span>
+                    <span>Example edit</span>
                   </div>
                 </div>
 
@@ -452,7 +356,7 @@ export default function LandingHero({
                   {/* Before Line */}
                   <div className="landing-hero__diff-box landing-hero__diff-box--del">
                     <div className="diff-header">
-                      <span className="diff-badge diff-badge--del">AI Detected (98%)</span>
+                      <span className="diff-badge diff-badge--del">Before</span>
                     </div>
                     <p className="diff-text">
                       "The implementation of strategic initiatives facilitates optimal synergy across operations..."
@@ -467,7 +371,7 @@ export default function LandingHero({
                   {/* After Line */}
                   <div className="landing-hero__diff-box landing-hero__diff-box--add">
                     <div className="diff-header">
-                      <span className="diff-badge diff-badge--add">100% Human Score</span>
+                      <span className="diff-badge diff-badge--add">After</span>
                     </div>
                     <p className="diff-text">
                       "We put key strategies to work so our teams could naturally collaborate better..."
@@ -486,7 +390,7 @@ export default function LandingHero({
           <div className="demo-section__header">
             <h2 className="demo-section__title">Test Your AI Text Instantly</h2>
             <p className="demo-section__subtitle">
-              Paste your content below (under 100 words) for a free instant humanization demo. Log in to unlock full output.
+              Paste your content below (40–100 words) for a free instant humanization demo. Log in to unlock full output.
             </p>
           </div>
 
@@ -500,16 +404,16 @@ export default function LandingHero({
                     <Sparkles size={28} className="demo-loader-sparkle" />
                   </div>
                   <p className="demo-loader-title">Humanizing Text with AI Model...</p>
-                  <p className="demo-loader-sub">Restructuring sentence cadences & bypassing AI detectors</p>
+                  <p className="demo-loader-sub">Reviewing phrasing and checking the edit against your draft</p>
                 </div>
               </div>
             )}
 
             {/* Left Card: Input / Humanized Output */}
-            <div className="demo-card demo-card--input">
+            <div className="demo-card demo-card--input" inert={demoIsLoading}>
               <div className="demo-card__header">
                 <span className="demo-card__title">
-                  {demoOutput ? 'Humanized Output (Demo)' : 'Original Text'}
+                  {demoOutput ? 'Edited text (preview)' : 'Original Text'}
                 </span>
                 {demoText && (
                   <button
@@ -528,16 +432,16 @@ export default function LandingHero({
                   <>
                     <textarea
                       className="demo-card__textarea"
-                      placeholder="Paste your AI-generated text here (under 100 words)..."
+                      placeholder="Paste your AI-generated text here (40–100 words)..."
                       value={demoText}
-                      onChange={(e) => setDemoText(e.target.value)}
+                      onChange={(e) => { setDemoText(e.target.value); setDemoError(null); }}
                       spellCheck="true"
                     />
                     {hasMarkdown(demoText) && (
                       <div className="markdown-warning-box">
                         <div className="markdown-warning-left">
                           <AlertTriangle size={15} className="markdown-warning-icon" />
-                          <span>Markdown formatting can raise AI detection scores.</span>
+                          <span>Keep Markdown formatting or remove it before editing.</span>
                         </div>
                         <button
                           type="button"
@@ -552,18 +456,19 @@ export default function LandingHero({
                   </>
                 ) : (
                   <div className="demo-output__content">
-                    <p className="demo-output__clear">{demoOutput.firstHalf}</p>
+                    {(demoOutput.editing_note || !demoOutput.meaning_preserved) && (
+                      <p role="status">{demoOutput.editing_note} {!demoOutput.meaning_preserved && demoOutput.meaning_reason}</p>
+                    )}
+                    <p className="demo-output__clear">{parts.slice(0, mid).join(' ')}</p>
                     <div className="demo-output__blur-wrapper">
                       <p className="demo-output__blurred">
-                        {demoOutput.secondHalf && demoOutput.secondHalf.length >= 100
-                          ? demoOutput.secondHalf
-                          : `${demoOutput.secondHalf} ${demoOutput.secondHalf || 'Full humanized text is locked. Log in or create an account to view and copy complete results.'} Full humanized output is available for free accounts.`}
+                        {parts.slice(mid).join(' ')}
                       </p>
                       <div className="demo-output__overlay">
                         <Lock size={20} className="demo-output__lock-icon" style={{ color: '#38bdf8' }} />
                         <span style={{ fontWeight: 700 }}>Unlock Full Output</span>
-                        <button type="button" className="demo-output__unlock-btn" onClick={() => router.push('/login')}>
-                          Log in / Register
+                        <button type="button" className="demo-output__unlock-btn" onClick={openPreview}>
+                          {isAuthenticated ? 'View in dashboard' : 'Log in / Register'}
                         </button>
                       </div>
                     </div>
@@ -574,7 +479,7 @@ export default function LandingHero({
               <div className="demo-card__footer">
                 <div className="demo-card__stats">
                   {demoOutput ? (
-                    <span style={{ color: '#10b981', fontWeight: 700 }}>✓ Humanized</span>
+                    <span style={{ color: '#10b981', fontWeight: 700 }}>Preview ready</span>
                   ) : (
                     <span
                       style={{
@@ -604,7 +509,7 @@ export default function LandingHero({
                       ) : (
                         <>
                           <Wand2 size={15} />
-                          <span>Humanize Text</span>
+                          <span>{demoHasHumanized ? 'Continue to editor' : 'Humanize Text'}</span>
                         </>
                       )}
                     </button>
@@ -615,15 +520,15 @@ export default function LandingHero({
                         className="demo-btn-outline"
                         onClick={handleClear}
                       >
-                        Try New Text
+                        Clear preview
                       </button>
                       <button
                         type="button"
                         className="demo-btn-solid"
-                        onClick={() => router.push('/login')}
+                        onClick={openPreview}
                       >
                         <Lock size={15} />
-                        <span>Log in to Copy</span>
+                        <span>{isAuthenticated ? 'View in dashboard' : 'Log in to copy'}</span>
                       </button>
                     </>
                   )}
@@ -643,7 +548,7 @@ export default function LandingHero({
                     <p className="demo-error-text" style={{ color: '#f87171', marginBottom: 12 }}>{demoError}</p>
                     <button type="button" className="demo-error-cta" onClick={() => router.push('/login')}>
                       <Lock size={15} />
-                      <span>Log In For Unlimited Words</span>
+                      <span>Log in to edit longer texts</span>
                     </button>
                   </div>
                 ) : (
@@ -669,7 +574,7 @@ export default function LandingHero({
                           strokeWidth="10"
                           fill="none"
                           strokeDasharray="377"
-                          strokeDashoffset={demoOutput ? 0 : 377}
+                          strokeDashoffset={demoReport?.max_score ? 377 * (1 - demoReport.overall_score / demoReport.max_score) : 377}
                           strokeLinecap="round"
                           transform="rotate(-90 75 75)"
                           style={{ transition: 'stroke-dashoffset 1s ease-in-out, stroke 0.5s ease' }}
@@ -682,33 +587,36 @@ export default function LandingHero({
                         </defs>
                       </svg>
                       <div className="demo-qa-gauge-inner">
-                        <span className="demo-qa-score">{demoOutput ? '100%' : '0%'}</span>
-                        <span className="demo-qa-label">HUMAN</span>
+                        <span className="demo-qa-score">{demoReport ? `${demoReport.overall_score}/${demoReport.max_score}` : '—'}</span>
+                        <span className="demo-qa-label">AI SIGNALS</span>
                       </div>
                     </div>
 
                     <div className={`demo-qa-status-tag ${demoOutput ? 'demo-qa-status-tag--active' : ''}`}>
-                      {demoOutput ? 'HUMANIZED' : 'READY TO ANALYZE'}
+                      {demoOutput ? demoReport?.verdict ?? 'Assessment unavailable' : 'READY TO ANALYZE'}
                     </div>
 
                     {/* Breakdown Metrics */}
+                    <small style={{ color: 'var(--text-secondary)', textAlign: 'center' }}>
+                      This built-in check measures writing patterns and can’t determine authorship.
+                    </small>
                     <div className="demo-qa-metrics">
                       <div className="demo-qa-metric">
-                        <span className="demo-qa-metric-name">AI Risk</span>
+                        <span className="demo-qa-metric-name">Word changes</span>
                         <span className={`demo-qa-metric-val ${demoOutput ? 'demo-qa-metric-val--amber' : 'demo-qa-metric-val--muted'}`}>
-                          {demoOutput ? '0%' : '0%'}
+                          {demoOutput?.changes.total_changes ?? '—'}
                         </span>
                       </div>
                       <div className="demo-qa-metric">
                         <span className="demo-qa-metric-name">Readability</span>
                         <span className={`demo-qa-metric-val ${demoOutput ? 'demo-qa-metric-val--cyan' : 'demo-qa-metric-val--muted'}`}>
-                          {demoOutput ? '98%' : '0%'}
+                          {demoOutput ? Math.round(demoOutput.rewritten_stats.readability_score) : '—'}
                         </span>
                       </div>
                       <div className="demo-qa-metric">
                         <span className="demo-qa-metric-name">Grammar</span>
                         <span className={`demo-qa-metric-val ${demoOutput ? 'demo-qa-metric-val--green' : 'demo-qa-metric-val--muted'}`}>
-                          {demoOutput ? '100%' : '0%'}
+                          {demoOutput?.rewritten_stats.grammar_score != null ? `${Math.round(demoOutput.rewritten_stats.grammar_score)}%` : '—'}
                         </span>
                       </div>
                     </div>
@@ -745,14 +653,14 @@ export default function LandingHero({
               </div>
             </div>
 
-            {/* Card 2: Bypass AI Detection */}
+            {/* Card 2: In Your Own Style */}
             <div className="feature-card feature-card--medium">
               <div className="feature-card__icon-badge feature-card__icon-badge--amber">
                 <Zap size={22} />
               </div>
-              <h3 className="feature-card__title">Bypass AI Detection</h3>
+              <h3 className="feature-card__title">In Your Own Style</h3>
               <p className="feature-card__desc">
-                Ensure your rewritten text reads 100% human and bypasses automated AI detection filters seamlessly.
+                Choose a voice that fits your reader, then compare the original and edited wording.
               </p>
             </div>
 
@@ -861,7 +769,7 @@ export default function LandingHero({
                     <Check size={16} /> 400 words per input
                   </li>
                   <li className="pricing-feature-item">
-                    <Check size={16} /> Standard Bypass Pipeline
+                    <Check size={16} /> Standard rewriting
                   </li>
                   <li className="pricing-feature-item">
                     <Check size={16} /> Basic Processing Speed
@@ -919,7 +827,7 @@ export default function LandingHero({
                   <span className="pricing-card-price-period">Per month</span>
                 </div>
                 <p className="pricing-card-description">
-                  Advanced anti-AI bypass for professionals, essays & articles.
+                  Edit longer reports, essays and articles.
                 </p>
 
                 <div style={{ marginBottom: '28px' }}>
@@ -939,7 +847,7 @@ export default function LandingHero({
                     <Check size={16} /> Advanced Humanization Engine
                   </li>
                   <li className="pricing-feature-item">
-                    <Check size={16} /> High AI Detector Bypass Rate
+                    <Check size={16} /> Built-in writing analysis
                   </li>
                   <li className="pricing-feature-item">
                     <Check size={16} /> Tone & Flow Controls
@@ -976,7 +884,7 @@ export default function LandingHero({
                     <Check size={16} /> 5,000 words per input
                   </li>
                   <li className="pricing-feature-item">
-                    <Check size={16} /> Maximum Detection Bypass
+                    <Check size={16} /> Side-by-side change review
                   </li>
                   <li className="pricing-feature-item">
                     <Check size={16} /> Priority Processing Queue

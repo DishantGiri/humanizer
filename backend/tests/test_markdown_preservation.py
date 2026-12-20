@@ -187,7 +187,8 @@ class TestRewriteEndpointMarkdown(unittest.TestCase):
     def test_api_rewrite_auto_detects_and_preserves_markdown(self):
         fake_pipeline = MagicMock()
 
-        def fake_process(target_text, mode, level, target_lang="en", preserve_markdown=False):
+        def fake_process(target_text, mode, level, target_lang="en", preserve_markdown=False,
+                         settings=None, notes=None):
             return humanize_markdown_document(
                 target_text,
                 lambda chunk: (

@@ -14,6 +14,7 @@ from config import RewriteMode, RewriteLevel, MAX_INPUT_LENGTH, MIN_INPUT_WORDS
 from analyzer import analyze
 from utils import count_changes, compute_reading_time, sanitize_input, compute_word_diff
 from rewrite_quality import consistency_issue
+from writing import WritingSettings, keyword_count
 from db import execute_query, fetch_all, fetch_one
 from routes.auth import get_optional_user_from_token, get_current_user_from_token, UserResponse
 from cache_limiter import get_cached_rewrite, set_cached_rewrite, is_rate_limited
@@ -29,7 +30,7 @@ router = APIRouter(prefix="/api", tags=["rewrite"])
 
 # ── Models ──────────────────────────────────────────────────────────────────
 
-class RewriteRequest(BaseModel):
+class RewriteRequest(WritingSettings):
     text: str = Field(..., min_length=1, description="The text to rewrite")
     mode: RewriteMode = Field(default=RewriteMode.STANDARD, description="Rewrite style mode")
     level: RewriteLevel = Field(default=RewriteLevel.MODERATE, description="Rewrite intensity level (1-3)")
@@ -77,6 +78,7 @@ class RewriteResponse(BaseModel):
     reading_time: dict
     meaning_preserved: bool
     meaning_reason: str
+    editing_note: str = ""
     meaning_preservation_score: float = 95.0
     similarity_metrics: Optional[dict] = None
     nlp_analysis: Optional[dict] = None
@@ -178,7 +180,7 @@ async def parse_uploaded_file(
 
 
 @router.post("/rewrite", response_model=RewriteResponse)
-async def rewrite_text(
+def rewrite_text(
     request: RewriteRequest,
     authorization: Optional[str] = Header(None)
 ):
@@ -282,10 +284,21 @@ async def rewrite_text(
 
         doc_title, text_body = extract_document_title(clean_text)
 
-    cache_mode = f"plain-v2:{request.mode.value}" + (":md" if is_markdown else "")
+    settings = WritingSettings.model_validate(request.model_dump(include=set(WritingSettings.model_fields)))
+    if request.mode == RewriteMode.PERSONAL:
+        if len({sample.casefold() for sample in settings.writing_samples}) < 3:
+            raise HTTPException(422, "Write Like Me needs 3 to 5 different writing samples.")
+    elif settings.writing_samples:
+        raise HTTPException(422, "Choose Write Like Me to use writing samples.")
+    if any(not keyword_count(clean_text, word) for word in settings.keywords):
+        raise HTTPException(422, "Each protected keyword must appear in the original with the same capitalization.")
+
+    custom = bool(settings.model_dump(exclude_defaults=True))
+    notes = []
+    cache_mode = f"voice-v4:{request.mode.value}" + (":md" if is_markdown else "")
 
     # Step B: Check Redis cache
-    cached_output = get_cached_rewrite(clean_text, cache_mode, request.level.value)
+    cached_output = None if custom else get_cached_rewrite(clean_text, cache_mode, request.level.value)
     if cached_output:
         logger.info("Serving rewrite from Redis cache.")
         rewritten = cached_output
@@ -300,14 +313,16 @@ async def rewrite_text(
                 level=request.level,
                 target_lang="en",
                 preserve_markdown=is_markdown,
+                settings=settings, notes=notes,
             )
 
             # Re-attach document title if present
             if doc_title:
                 rewritten = f"{doc_title}\n\n{rewritten}"
 
-            # Store in Redis cache
-            set_cached_rewrite(clean_text, cache_mode, request.level.value, rewritten)
+            if settings.changed_keyword(clean_text, rewritten):
+                rewritten = clean_text
+                notes.append("The original was kept because a protected keyword changed.")
         except Exception as e:
             logger.error("Rewrite error: %s", e)
             raise HTTPException(
@@ -315,13 +330,21 @@ async def rewrite_text(
                 detail="Text humanization service is temporarily busy. Please try again in a few seconds."
             )
 
+    # Validate the assembled document, including titles, Markdown and cached text.
+    issue = consistency_issue(clean_text, rewritten)
+    if issue:
+        rewritten = clean_text
+        notes.append("The draft failed a consistency check. The original text is shown.")
+    changed = rewritten.split() != clean_text.split()
+    if not changed:
+        notes.append("No wording changed. This request did not count toward your daily limit.")
+
     # Step C: RapidFuzz & SentenceTransformers Similarity Metrics
     sim_metrics = calculate_similarity_metrics(clean_text, rewritten)
 
     # Step D: spaCy NLP Analysis
     nlp_data = analyze_text_nlp(rewritten)
 
-    issue = consistency_issue(clean_text, rewritten)
     meaning_preserved = issue is None and sim_metrics["meaning_preservation_score"] >= 50
     meaning_reason = issue or (
         "Local consistency and text similarity checks passed. Review important facts."
@@ -336,8 +359,11 @@ async def rewrite_text(
     word_diff = compute_word_diff(clean_text, rewritten)
     ai_check_data = AICheckEngine.analyze(rewritten).to_dict()
 
-    # Record usage count and history entry if user is logged in
-    if user:
+    if changed and meaning_preserved and not (cached_output or custom or notes):
+        set_cached_rewrite(clean_text, cache_mode, request.level.value, rewritten)
+
+    # Do not spend a daily rewrite on unchanged or rejected text.
+    if user and changed:
         q_inc = "UPDATE users SET usage_count = usage_count + 1 WHERE id = ?"
         execute_query(q_inc, (user.id,))
         
@@ -345,23 +371,11 @@ async def rewrite_text(
         word_cnt = rewritten_stats.word_count
         created_at = datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
         
-        raw_mode_str = str(request.mode.value if hasattr(request.mode, 'value') else request.mode).lower().strip()
-        if raw_mode_str in ("native", "standard"):
-            saved_mode = "standard"
-        elif raw_mode_str in ("casual", "natural"):
-            saved_mode = "natural"
-        elif raw_mode_str in ("professional", "fluency", "business"):
-            saved_mode = "fluency"
-        elif raw_mode_str in ("friendly", "creative"):
-            saved_mode = "creative"
-        else:
-            saved_mode = raw_mode_str
-
         q_hist = """
             INSERT INTO history (id, user_id, original_text, rewritten_text, mode, level, word_count, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """
-        execute_query(q_hist, (hist_id, user.id, clean_text, rewritten, saved_mode, int(request.level), word_cnt, created_at))
+        execute_query(q_hist, (hist_id, user.id, clean_text, rewritten, request.mode.value, int(request.level), word_cnt, created_at))
 
     return RewriteResponse(
         rewritten=rewritten,
@@ -371,6 +385,7 @@ async def rewrite_text(
         reading_time=reading_time,
         meaning_preserved=meaning_preserved,
         meaning_reason=meaning_reason,
+        editing_note=" ".join(notes),
         meaning_preservation_score=sim_metrics.get("meaning_preservation_score", 95.0),
         similarity_metrics=sim_metrics,
         nlp_analysis=nlp_data,
@@ -395,23 +410,11 @@ async def get_user_history(current_user: UserResponse = Depends(get_current_user
     rows = fetch_all(q_get, (current_user.id,))
     results = []
     for r in rows:
-        m = str(r.get("mode") or "standard").lower().strip()
-        if m in ("native", "standard"):
-            normalized_mode = "standard"
-        elif m in ("casual", "natural"):
-            normalized_mode = "natural"
-        elif m in ("professional", "fluency", "business"):
-            normalized_mode = "fluency"
-        elif m in ("friendly", "creative"):
-            normalized_mode = "creative"
-        else:
-            normalized_mode = m
-
         results.append({
             "id": r["id"],
             "original_text": r["original_text"],
             "rewritten_text": r["rewritten_text"],
-            "mode": normalized_mode,
+            "mode": r.get("mode") or "standard",
             "level": r.get("level", 2),
             "word_count": r.get("word_count", 0),
             "created_at": str(r["created_at"])

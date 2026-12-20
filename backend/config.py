@@ -28,7 +28,7 @@ GROQ_API_KEYS: list[str] = [
 
 # ── Gemini API & Key Pool Configuration ─────────────────────────────────────
 
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
 GEMINI_API_KEYS: list[str] = [
     k.strip() for k in [
@@ -55,13 +55,16 @@ NIUTRANS_API_KEY: str = os.getenv("NIUTRANS_API_KEY", "")
 MIN_INPUT_WORDS: int = 40  # minimum words required for humanization
 MAX_INPUT_LENGTH: int = 10_000  # characters
 MAX_RETRIES: int = 2
-API_TIMEOUT: int = 120  # seconds (increased for translation bounce pipeline)
+API_TIMEOUT: int = 55  # Per attempt, within the client timeout for three attempts.
 
 # ── Rewrite Modes ───────────────────────────────────────────────────────────
 
 
 class RewriteMode(str, Enum):
     # Primary UI Modes
+    ADVANCED = "advanced"
+    PERSONAL = "personal"
+    SEO = "seo"
     STANDARD = "standard"
     FLUENCY = "fluency"
     NATURAL = "natural"
@@ -91,6 +94,9 @@ class RewriteLevel(int, Enum):
 # ── Mode Descriptions (used in UI and prompt building) ──────────────────────
 
 MODE_DESCRIPTIONS: dict[str, str] = {
+    RewriteMode.ADVANCED: "Rebuild paragraphs around their main ideas",
+    RewriteMode.PERSONAL: "Match the author's writing samples",
+    RewriteMode.SEO: "Keep search intent and protected keywords",
     RewriteMode.STANDARD: "Natural, idiomatic English as a native speaker would write",
     RewriteMode.FLUENCY: "Clean, fluent, confident, workplace-appropriate language",
     RewriteMode.NATURAL: "Relaxed, conversational, everyday natural language",

@@ -1,6 +1,7 @@
 fastapi
 uvicorn[standard]
 groq
+httpx
 python-dotenv
 textstat
 language-tool-python

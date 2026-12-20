@@ -7,6 +7,9 @@ Text Rewriter module supporting:
 """
 
 import threading
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
 from typing import Optional, List, Dict, Any
 import httpx
@@ -27,8 +30,9 @@ from config import (
     RewriteMode,
     RewriteLevel,
 )
-from prompts import build_rewrite_prompt, build_grammar_prompt, is_question_text
+from prompts import build_rewrite_prompt, build_grammar_prompt
 from humanizer import extract_final_output
+from writing import WritingSettings
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +40,28 @@ logger = logging.getLogger(__name__)
 class RewriteError(Exception):
     """Raised when rewriting fails after all retries."""
     pass
+
+
+# The rewriter is shared, but the generation budget belongs to one document.
+_calls_left = ContextVar("rewrite_calls_left", default=None)
+
+
+@contextmanager
+def generation_budget():
+    token = _calls_left.set(1 + MAX_RETRIES)
+    try:
+        yield
+    finally:
+        _calls_left.reset(token)
+
+
+def _charge_call():
+    remaining = _calls_left.get()
+    if remaining is None:
+        return
+    if remaining <= 0:
+        raise RewriteError("Document generation budget exhausted.")
+    _calls_left.set(remaining - 1)
 
 
 # ── Global Request Counter & Lock for 5-Request Key Rotation ───────────────
@@ -117,11 +143,24 @@ class TextRewriter:
         else:
             self.groq_client = None
 
+        self._retry_at: dict[str, float] = {}
         self.groq_model = GROQ_MODEL
         self.groq_fallback = GROQ_FALLBACK_MODEL
         self.openrouter_api_key = OPENROUTER_API_KEY
         self.openrouter_model = OPENROUTER_MODEL
         self.openrouter_base_url = OPENROUTER_BASE_URL.rstrip("/")
+
+    def _cool_down(self, model: str, response: httpx.Response):
+        try:
+            seconds = float(response.headers.get("retry-after", "60"))
+        except ValueError:
+            seconds = 60
+        with _counter_lock:
+            self._retry_at[model] = time.monotonic() + max(1, seconds)
+
+    def _available(self, model: str) -> bool:
+        with _counter_lock:
+            return self._retry_at.get(model, 0) <= time.monotonic()
 
     def _call_openrouter(
         self,
@@ -157,11 +196,13 @@ class TextRewriter:
                 payload["presence_penalty"] = presence_penalty
 
         try:
+            _charge_call()
             resp = httpx.post(url, headers=headers, json=payload, timeout=API_TIMEOUT)
             if resp.status_code == 400 and ("frequency_penalty" in payload or "presence_penalty" in payload):
                 _NO_PENALTY_MODELS.add(target_model)
                 payload.pop("frequency_penalty", None)
                 payload.pop("presence_penalty", None)
+                _charge_call()
                 resp = httpx.post(url, headers=headers, json=payload, timeout=API_TIMEOUT)
             resp.raise_for_status()
             data = resp.json()
@@ -177,89 +218,43 @@ class TextRewriter:
             raise RewriteError(f"OpenRouter API Error ({target_model}): {ex}")
 
     def _call_gemini_messages(self, messages: list[dict], temperature: float = 1.0) -> str:
-        """
-        Format multi-turn messages and call Gemini API with key pool rotation.
-        """
-        if not GEMINI_API_KEYS:
+        prompt = "\n\n".join(f"[{m.get('role', 'user').upper()}]\n{m.get('content', '')}" for m in messages)
+        return self._call_gemini("", prompt, temperature=temperature)
+
+    def _call_gemini(self, system_prompt: str, user_prompt: str, key_override: Optional[str] = None,
+                     temperature: float = 0.5) -> str:
+        if not key_override and not GEMINI_API_KEYS:
             raise RewriteError("Gemini API keys not configured.")
-
-        # Flatten multi-turn messages into conversation text for Gemini
-        combined_parts = []
-        for msg in messages:
-            role = msg.get("role", "user").upper()
-            content = msg.get("content", "")
-            combined_parts.append(f"[{role}]:\n{content}")
-        full_prompt = "\n\n".join(combined_parts)
-
-        key_num, api_key = get_next_gemini_key()
-        temp = min(max(temperature, 0.2), 1.0)
-
+        key = key_override or get_next_gemini_key()[1]
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {"temperature": min(max(temperature, 0.2), 1.0), "topP": 0.95},
+        }
+        if system_prompt:
+            payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+        model = GEMINI_MODEL.removeprefix("models/")
+        _charge_call()
         try:
-            from google import genai
-            from google.genai import types
-            client = genai.Client(api_key=api_key)
-            try:
-                config = types.GenerateContentConfig(temperature=temp, top_p=0.95)
-                response = client.models.generate_content(
-                    model=GEMINI_MODEL,
-                    contents=full_prompt,
-                    config=config,
-                )
-            except Exception:
-                response = client.models.generate_content(
-                    model=GEMINI_MODEL,
-                    contents=full_prompt,
-                )
-            content = response.text
-            if content and content.strip():
-                clean_c = extract_final_output(content)
-                if clean_c:
-                    return clean_c
-            raise RewriteError("Gemini API returned an empty response.")
-        except Exception as err:
-            err_msg = str(err)
-            logger.warning("Gemini Key #%d call error: %s", key_num, err_msg)
-            raise RewriteError(f"Gemini API Error (Key #{key_num}): {err_msg}")
-
-    def _call_gemini(self, system_prompt: str, user_prompt: str, key_override: Optional[str] = None, temperature: float = 0.5) -> str:
-        """
-        Make a single call to Gemini API using key rotation (or override key).
-        """
-        if key_override:
-            api_key = key_override
-            key_num = 1
-        else:
-            key_num, api_key = get_next_gemini_key()
-
-        full_prompt = f"{system_prompt}\n\nTask Instructions & User Text:\n{user_prompt}"
-        temp = min(max(temperature, 0.2), 1.0)
-
-        try:
-            from google import genai
-            from google.genai import types
-            client = genai.Client(api_key=api_key)
-            try:
-                config = types.GenerateContentConfig(temperature=temp, top_p=0.95)
-                response = client.models.generate_content(
-                    model=GEMINI_MODEL,
-                    contents=full_prompt,
-                    config=config,
-                )
-            except Exception:
-                response = client.models.generate_content(
-                    model=GEMINI_MODEL,
-                    contents=full_prompt,
-                )
-            content = response.text
-            if content and content.strip():
-                clean_c = extract_final_output(content)
-                if clean_c:
-                    return clean_c
-            raise RewriteError("Gemini API returned an empty response.")
-        except Exception as err:
-            err_msg = str(err)
-            logger.warning("Gemini Key #%d call error: %s", key_num, err_msg)
-            raise RewriteError(f"Gemini API Error (Key #{key_num}): {err_msg}")
+            response = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": key}, json=payload, timeout=API_TIMEOUT,
+            )
+            if response.status_code == 429:
+                self._cool_down("gemini", response)
+            response.raise_for_status()
+            candidate = response.json()["candidates"][0]
+            if candidate.get("finishReason") != "STOP":
+                raise RewriteError("Gemini did not finish the rewrite.")
+            parts = candidate["content"]["parts"]
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+            clean = extract_final_output(text)
+            if not clean:
+                raise RewriteError("Gemini returned no edited text.")
+            return clean
+        except httpx.HTTPStatusError as error:
+            raise RewriteError(f"Gemini returned HTTP {error.response.status_code}.") from error
+        except (httpx.HTTPError, KeyError, TypeError, ValueError, IndexError) as error:
+            raise RewriteError("Gemini request failed or returned an invalid response.") from error
 
     def _call_groq_messages(
         self,
@@ -324,6 +319,7 @@ class TextRewriter:
 
         try:
             try:
+                _charge_call()
                 response = groq_client.chat.completions.create(**create_kwargs)
             except Exception as param_err:
                 err_lower = str(param_err).lower()
@@ -334,6 +330,7 @@ class TextRewriter:
                     _NO_PENALTY_MODELS.add(target_model)
                     create_kwargs.pop("frequency_penalty", None)
                     create_kwargs.pop("presence_penalty", None)
+                    _charge_call()
                     response = groq_client.chat.completions.create(**create_kwargs)
                 else:
                     raise
@@ -352,7 +349,8 @@ class TextRewriter:
 
         except AuthenticationError:
             raise RewriteError(f"Invalid Groq API key #{key_num}.")
-        except RateLimitError:
+        except RateLimitError as error:
+            self._cool_down(target_model, error.response)
             raise RewriteError(f"Groq API Key #{key_num} rate limit reached for {target_model}.")
         except APITimeoutError:
             raise RewriteError(f"Groq API Key #{key_num} request timed out.")
@@ -400,65 +398,33 @@ class TextRewriter:
         2. Tries OpenRouter if configured.
         3. Fallback to Gemini API key pool rotation if all Groq/OpenRouter attempts fail.
         """
-        # Step 1: Primary - Try Groq API with instant key rotation and model fallback
+        # Give each model one opportunity. Retrying every key on the same busy
+        # model used to exhaust the document budget before Gemini could run.
+        models = [self.groq_model, self.groq_fallback]
+        if prefer_fallback_model:
+            models.reverse()
         if GROQ_API_KEYS:
-            with _counter_lock:
-                start_k_idx = (_groq_request_counter // 5) % len(GROQ_API_KEYS)
-
-            ordered = [self.groq_fallback, self.groq_model] if prefer_fallback_model else [self.groq_model, self.groq_fallback]
-            groq_models = []
-            for m in ordered:
-                if m and m not in groq_models:
-                    groq_models.append(m)
-            for offset in range(len(GROQ_API_KEYS)):
-                current_k_idx = (start_k_idx + offset) % len(GROQ_API_KEYS)
-                for g_model in groq_models:
-                    try:
-                        res = self._call_groq(
-                            system_prompt,
-                            user_prompt,
-                            model=g_model,
-                            key_idx_override=current_k_idx,
-                            temperature=temperature,
-                            frequency_penalty=frequency_penalty,
-                            presence_penalty=presence_penalty,
-                        )
-                        return res
-                    except RewriteError as groq_err:
-                        logger.warning("Groq Key #%d (%s) attempt failed: %s", current_k_idx + 1, g_model, groq_err)
-
-        # Step 2: Try OpenRouter
+            for model in dict.fromkeys(models):
+                if not model or not self._available(model):
+                    continue
+                try:
+                    return self._call_groq(
+                        system_prompt, user_prompt, model=model, temperature=temperature,
+                        frequency_penalty=frequency_penalty, presence_penalty=presence_penalty,
+                    )
+                except RewriteError as error:
+                    logger.warning("Groq (%s) unavailable (%s).", model, type(error).__name__)
         if self.openrouter_api_key:
             try:
-                logger.info("Calling OpenRouter LLM inference (%s)", self.openrouter_model)
-                res = self._call_openrouter(
-                    [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    temperature=min(max(temperature, 0.2), 1.3),
-                    frequency_penalty=frequency_penalty,
-                    presence_penalty=presence_penalty,
+                return self._call_openrouter(
+                    [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+                    temperature=temperature, frequency_penalty=frequency_penalty, presence_penalty=presence_penalty,
                 )
-                return res
-            except Exception as or_err:
-                logger.warning("OpenRouter attempt failed: %s", or_err)
-
-        # Step 3: Fallback - Gemini API with instant rotation across distinct Gemini keys
-        logger.info("Falling back to Gemini LLM inference (%s)", GEMINI_MODEL)
-        if GEMINI_API_KEYS:
-            with _counter_lock:
-                start_g_idx = (_gemini_request_counter // 5) % len(GEMINI_API_KEYS)
-
-            for offset in range(len(GEMINI_API_KEYS)):
-                current_g_idx = (start_g_idx + offset) % len(GEMINI_API_KEYS)
-                try:
-                    res = self._call_gemini(system_prompt, user_prompt, key_override=GEMINI_API_KEYS[current_g_idx], temperature=temperature)
-                    return res
-                except RewriteError as gemini_err:
-                    logger.warning("Gemini Key #%d attempt failed: %s", current_g_idx + 1, gemini_err)
-
-        raise RewriteError("Rewriting failed after trying all Groq, OpenRouter, and Gemini key pools.")
+            except RewriteError:
+                logger.warning("OpenRouter unavailable.")
+        if GEMINI_API_KEYS and self._available("gemini"):
+            return self._call_gemini(system_prompt, user_prompt, temperature=temperature)
+        raise RewriteError("No model is currently available.")
 
     def _call_llm_conversation(self, messages: list[dict], temperature: float = 1.3) -> str:
         """
@@ -529,7 +495,8 @@ class TextRewriter:
 
         return self._call_llm_conversation(messages, temperature=temperature)
 
-    def rewrite(self, text: str, mode: RewriteMode, level: RewriteLevel, preserve_markdown: bool = False) -> str:
+    def rewrite(self, text: str, mode: RewriteMode, level: RewriteLevel, preserve_markdown: bool = False,
+                settings: WritingSettings | None = None) -> str:
         """
         Rewrite the text using the specified mode and level with level-scaled sampling.
         """
@@ -541,7 +508,7 @@ class TextRewriter:
         else:
             temp, freq_p, pres_p = 0.55, 0.1, 0.0
 
-        system_prompt, user_prompt = build_rewrite_prompt(text, mode, level, preserve_markdown=preserve_markdown)
+        system_prompt, user_prompt = build_rewrite_prompt(text, mode, level, preserve_markdown, settings)
         pass1_result = self._call_llm(
             system_prompt,
             user_prompt,
@@ -549,36 +516,6 @@ class TextRewriter:
             frequency_penalty=freq_p,
             presence_penalty=pres_p,
         )
-
-        # Question guardrail: Ensure conversational questions are rewritten as questions, never answered
-        if is_question_text(text):
-            cleaned_res = pass1_result.strip().strip('"\'')
-            ans_indicators = ["i'm ", "i am ", "as an ai", "currently,", "currently i", "i work", "i help", "sure,", "certainly,", "i do ", "i don't ", "my name "]
-            is_answering = (not cleaned_res.endswith('?')) or any(cleaned_res.lower().startswith(ind) for ind in ans_indicators)
-            if is_answering:
-                logger.warning("Detected conversational answer to question '%s': '%s'. Retrying with strict question paraphrase prompt.", text, pass1_result)
-                correction_system = (
-                    "You are a professional text paraphrasing tool. "
-                    "The user text is a question. You must REWRITE/PARAPHRASE the question into natural human phrasing ending with a question mark ('?'). "
-                    "You must NEVER answer, reply to, or converse with the question."
-                )
-                correction_user = (
-                    f"Original Question: \"{text}\"\n\n"
-                    f"Task: Paraphrase the question above into natural human phrasing. "
-                    f"Output ONLY the rewritten question ending with '?'."
-                )
-                try:
-                    corrected_res = self._call_llm(
-                        correction_system,
-                        correction_user,
-                        temperature=0.8,
-                        frequency_penalty=0.1,
-                        presence_penalty=0.0,
-                    )
-                    if corrected_res and corrected_res.strip():
-                        pass1_result = corrected_res.strip().strip('"\'')
-                except Exception as corr_err:
-                    logger.warning("Question paraphrase correction call failed: %s", corr_err)
 
         return extract_final_output(pass1_result)
 

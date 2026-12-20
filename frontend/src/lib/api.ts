@@ -128,6 +128,7 @@ export interface RewriteResponse {
   reading_time: ReadingTime;
   meaning_preserved: boolean;
   meaning_reason: string;
+  editing_note?: string;
   meaning_preservation_score?: number;
   similarity_metrics?: {
     fuzzy_similarity?: number;
