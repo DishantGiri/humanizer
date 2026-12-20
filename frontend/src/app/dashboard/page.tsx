@@ -774,20 +774,6 @@ export default function DashboardPage() {
     setInputViewMode('edit');
   };
 
-  // Render seamless skeleton matching layout while verifying auth on refresh
-  if (authChecking) {
-    return <DashboardSkeleton sidebarCollapsed={sidebarCollapsed} />;
-  }
-
-  if (!user) {
-    return <DashboardSkeleton sidebarCollapsed={sidebarCollapsed} />;
-  }
-
-  const handleMobileNavClick = (menu: string) => {
-    setActiveMenu(menu);
-    setMobileMenuOpen(false);
-  };
-
   const handleRunLiveDetectorCheck = useCallback(async () => {
     if (!outputText.trim()) return;
     setCheckingDetectors(true);
@@ -888,6 +874,20 @@ export default function DashboardPage() {
         ],
       }
     : null);
+
+  // Render seamless skeleton matching layout while verifying auth on refresh
+  if (authChecking) {
+    return <DashboardSkeleton sidebarCollapsed={sidebarCollapsed} />;
+  }
+
+  if (!user) {
+    return <DashboardSkeleton sidebarCollapsed={sidebarCollapsed} />;
+  }
+
+  const handleMobileNavClick = (menu: string) => {
+    setActiveMenu(menu);
+    setMobileMenuOpen(false);
+  };
 
   return (
     <div suppressHydrationWarning className={`dashboard-layout ${sidebarCollapsed ? 'dashboard-layout--collapsed' : ''}`}>
