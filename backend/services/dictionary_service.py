@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 
 from rapidfuzz import fuzz, process
 
-from services.simple_dictionary import load_simple_word_dictionary
+from services.simple_dictionary import load_cloakwriter_csv, load_simple_word_dictionary
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,7 @@ def dictionary_capabilities() -> Dict[str, bool]:
     """Report which dictionary backends are currently available offline."""
     return {
         "simple_words_json": True,
+        "cloakwriter_words_csv": bool(load_cloakwriter_csv()),
         "wordnet": _wordnet_available(),
         "wordfreq": _wordfreq_fn() is not None,
         "spacy": _spacy_nlp() is not None,
@@ -146,6 +147,7 @@ def lookup_word(word: str, max_synonyms: int = 8) -> Dict[str, Any]:
         }
 
     dct = load_simple_word_dictionary()
+    cw_entry = load_cloakwriter_csv().get(lower)
     simple_repl = dct["words"].get(lower) or dct["phrases"].get(lower)
     zipf = word_frequency_score(lower)
 
@@ -198,6 +200,7 @@ def lookup_word(word: str, max_synonyms: int = 8) -> Dict[str, Any]:
         "backends": dictionary_capabilities(),
         "zipf_frequency": zipf,
         "simple_replacement": simple_repl,
+        "cloakwriter_entry": cw_entry,
         "recommended_simple_synonyms": recommended,
         "entries": entries[:10],
         "similar_words": similar,

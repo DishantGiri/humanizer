@@ -43,3 +43,15 @@ def test_realtime_rewrite_cache_disabled_by_default():
     cache_limiter.set_cached_rewrite("sample text", "natural", 4, "cached output")
     assert cache_limiter.get_cached_rewrite("sample text", "natural", 4) is None
     assert cache_limiter._in_memory_cache == {}
+
+
+def test_cloakwriter_csv_1251_entries_loaded_and_respects_keep():
+    from services.simple_dictionary import load_cloakwriter_csv
+    csv_entries = load_cloakwriter_csv()
+    assert len(csv_entries) >= 1200
+    assert csv_entries["a multitude of"]["action"] == "Try"
+    assert csv_entries["a multitude of"]["plain"] == "many"
+    # 'Try' entries simplify automatically; 'Keep' entries are never mutated
+    assert apply_simple_words("A multitude of people came.") == "Many people came."
+    assert csv_entries["abcd"]["action"] == "Keep"
+    assert apply_simple_words("The abcd code stayed.") == "The abcd code stayed."

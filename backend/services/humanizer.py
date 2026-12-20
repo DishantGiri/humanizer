@@ -301,13 +301,17 @@ class SevenStageHumanizeEngine:
                     break
                 feedback = consider(review, "Clarity review")
 
-            # Stage 7: Targeted per-section repair ONLY for paragraphs that still have identified issues
+            # Stage 7: Targeted per-section repair ONLY for paragraphs that still have identified issues (capped at 3 to prevent stalls)
             if feedback and not flexible and len(originals) > 1:
                 _emit(on_progress, 7, "Repairing sections with identified issues")
+                repaired_count = 0
                 for idx, orig_para in enumerate(originals):
+                    if repaired_count >= 3:
+                        break
                     draft_para = parts[2 * idx]
                     para_issue = candidate_issue(orig_para, draft_para, allow_reorder=allow_reorder, format_override=format_override)
                     if para_issue or (idx not in model_edits and draft_para == orig_para and level_val >= RewriteLevel.HEAVY):
+                        repaired_count += 1
                         try:
                             sys_p, usr_p = build_targeted_section_prompt(
                                 draft_para, orig_para, mode, level,
@@ -432,18 +436,35 @@ class SevenStageHumanizeEngine:
         if level != RewriteLevel.LIGHT and mode != RewriteMode.PERSONAL and not (settings and settings.keywords):
             text = _readable_paragraphs(text)
 
-        # Chunk long plain documents (>700 words) by paragraph boundaries to stay safely
-        # within provider TPM limits (e.g., Groq 8,000 TPM with Academic/V5 prompts).
+        # Chunk long plain documents (>380 words) by paragraph (or sentence) boundaries so every
+        # batch stays fast and safely within provider TPM limits (preventing 4-5+ paragraph stalls).
         total_words = len(text.split())
-        if total_words > 700:
+        if total_words > 380:
             paras = [p.strip() for p in _BREAK.split(text.strip())[::2] if p.strip()]
+            if len(paras) == 1:
+                # Single-paragraph long text: split by sentences into ~320-word chunks
+                sents = sentences(paras[0])
+                paras = []
+                cur: list[str] = []
+                cur_w = 0
+                for s in sents:
+                    sw = len(s.split())
+                    if cur and cur_w + sw > 320:
+                        paras.append(" ".join(cur))
+                        cur = [s]
+                        cur_w = sw
+                    else:
+                        cur.append(s)
+                        cur_w += sw
+                if cur:
+                    paras.append(" ".join(cur))
             if len(paras) > 1:
                 batches: list[str] = []
                 current_batch: list[str] = []
                 current_count = 0
                 for para in paras:
                     pw = len(para.split())
-                    if current_batch and current_count + pw > 600:
+                    if current_batch and current_count + pw > 320:
                         batches.append("\n\n".join(current_batch))
                         current_batch = [para]
                         current_count = pw
