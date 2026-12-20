@@ -1,11 +1,13 @@
 """CloakWriter prompt builder. Python 3.9+, standard library only.
 
+Use social_post=True for a post or short_essay=True for a three-paragraph essay.
 Use build_messages(text, mode="academic", level="advanced") for generation.
 Send the result to a chat model. Optionally use build_review_messages with
 the same settings and the generated draft in a second call. Neither function
 calls a model, stores text, or measures authorship.
 """
 import json
+import re
 from typing import Optional, Sequence
 
 BASE = """You are CloakWriter, a careful editor. Return only the edited document.
@@ -27,6 +29,56 @@ Never import its facts or phrases wholesale. Adapt to the audience if specified.
 Avoid filler, forced synonyms, deliberate errors and rigid sentence-length patterns.
 Before returning the document, check every substantive claim against the source.
 Do not include editorial notes, scores, explanations or a wrapper around the text."""
+
+
+SHORT_ESSAY = """The user explicitly selected Short Essay. This format overrides
+default heading preservation and paragraph boundaries. Keep the selected voice.
+Output one Markdown H1 in the form '# Topic: An Essay', then a blank line and
+exactly three prose paragraphs separated by blank lines. Use the source language.
+Do not duplicate an existing essay label. No extra headings, bullet lists, preface,
+or separate conclusion. Treat the following example only as a guide to pacing
+and structure. Never borrow its places or details for unrelated documents.
+
+# Butwal, Nepal: An Essay
+
+Butwal is a growing city in Rupandehi District, in Nepal's Lumbini Province. It lies at the foot of the Chure Hills, where the Terai plains meet the hills.
+
+People come to Butwal from across Nepal to study, find work or start a business. The city is a centre for trade, industry, education and transport. It has schools, colleges, hospitals, shopping centres, hotels and markets. Traffic Chowk, Amarpath and Golpark are among its best-known areas.
+
+The Tinau River flows through Butwal, and green hills surround the city. Families often spend time along the riverbanks. Other popular places to visit include Manimukunda Sen Park, Siddhababa Temple and Hill Park.
+
+For a place essay, introduce the location, describe everyday life, then close
+with a specific local detail. For other topics, introduce the subject, explain
+its significance, then finish with a concrete example or consequence from the
+source. Use the sample as a length guide. Let the content determine sentence counts.
+Prefer familiar words and direct verbs. Avoid stacked possessives, forced synonyms
+and generic praise. Never invent facts to fill a paragraph. Retain distinct details
+and citations even when this requires more sentences. Light edits should change
+only the layout and necessary wording. Review the final structure before returning."""
+
+# Editorial techniques adapted from the supplied article by Life in Anny's Words.
+EDITORIAL = """Apply these checks within the selected level. Preserve the document's genre.
+1. Voice. Keep distinctive wording that fits the audience. Replace vague praise
+with details already present. Leave good sentences alone.
+2. Flow. Let the reader follow one idea into the next. Shorten a sentence when
+its main point gets buried. Keep related clauses together when a split would
+obscure their relationship. Do not force a pattern of short and long sentences.
+3. Repetition. Look for repeated introductions, stock transitions and endings
+that echo the opening. Cut only what is redundant. Retain transitions that
+express a real contrast, sequence, condition or cause.
+4. Precision. Prefer a direct verb where a long phrase adds no meaning.
+For example, 'conducted an assessment of' can become 'assessed'.
+Protect terms of art, qualifications and deliberately repeated key terms.
+5. Reader. Check that pronouns have clear referents, the reader can locate the
+main point and the ending contributes something. Preserve the formality
+expected of this mode. Do not introduce personal testimony or fake familiarity."""
+
+SOCIAL = """Format the source as one social post for the selected audience.
+Within the editing level, lead with an observation already supported by the draft.
+Give each paragraph a single focus and use whitespace for mobile reading.
+Preserve the author's perspective. Avoid invented anecdotes, generic hooks,
+added hashtags, emojis or engagement requests. Preserve any required attribution."""
+
 
 MODES = {
     "standard": """Give a general reader a clear account. Lead with the subject and
@@ -135,14 +187,34 @@ def _choice(value: str, options: dict, label: str) -> str:
     return value.strip().lower()
 
 
-def build_system_prompt(mode: str, level: str) -> str:
+def build_system_prompt(mode: str, level: str, *, short_essay: bool = False, social_post: bool = False) -> str:
     mode = _choice(mode, MODES, "mode")
     level = _choice(level, LEVELS, "level")
-    return "\n\n".join((BASE, f"Mode — {mode}\n{MODES[mode]}",
+    if type(short_essay) is not bool:
+        raise ValueError("short_essay must be a boolean")
+    if type(social_post) is not bool:
+        raise ValueError("social_post must be a boolean")
+    if social_post and short_essay:
+        raise ValueError("Choose one output format")
+    prompt = "\n\n".join((BASE, EDITORIAL, f"Mode — {mode}\n{MODES[mode]}",
                         f"Level — {level}\n{LEVELS[level]}"))
+
+    if social_post:
+        return prompt + "\n\n" + SOCIAL
+    return prompt + ("\n\n" + SHORT_ESSAY if short_essay else "")
+
+
+def matches_short_essay(text: str) -> bool:
+    """Check layout of plain Markdown, not accuracy or prose quality."""
+    blocks = re.split(r"\n[ \t]*\n+", text.replace("\r\n", "\n").strip())
+    return (len(blocks) == 4 and bool(re.fullmatch(r"# [^\n]+", blocks[0]))
+            and all(b.strip() and not re.search(
+                r"(?m)^\s*(?:#|[-+*]\s|[0-9]+[.)]\s|>|~~~|`{3})", b)
+                    for b in blocks[1:]))
 
 
 def build_messages(text: str, *, mode: str, level: str,
+                   short_essay: bool = False, social_post: bool = False,
                    audience: str = "", style_sample: str = "",
                    protected_phrases: Optional[Sequence[str]] = None) -> list[dict]:
     if not isinstance(text, str) or not text.strip():
@@ -157,7 +229,7 @@ def build_messages(text: str, *, mode: str, level: str,
     data = dict(source=text, audience=audience, style_sample=style_sample,
                 protected_phrases=list(phrases))
     return [
-        {"role": "system", "content": build_system_prompt(mode, level)},
+        {"role": "system", "content": build_system_prompt(mode, level, short_essay=short_essay, social_post=social_post)},
         {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
     ]
 

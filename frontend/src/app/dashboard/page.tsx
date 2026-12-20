@@ -502,14 +502,18 @@ export default function DashboardPage() {
 
       const activeMode: RewriteMode =
         tool === 'humanizer' ? mode : tool === 'personal' ? 'personal' : 'paraphrase';
+      const outputFormat = preferences.output_format || 'original';
       const response = await rewriteTextStream(
         {
           ...preferences,
           text: inputText,
           level,
-          preserve_markdown: preserveMarkdown,
+          preserve_markdown: outputFormat === 'short_essay' ? false : preserveMarkdown,
           mode: activeMode,
           use_profile: tool === 'personal',
+          output_format: outputFormat,
+          short_essay: outputFormat === 'short_essay',
+          social_post: outputFormat === 'social_post',
         },
         token,
         {

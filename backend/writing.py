@@ -2,9 +2,9 @@
 
 from collections import Counter
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr, StringConstraints
+from pydantic import BaseModel, Field, PrivateAttr, StringConstraints, model_validator
 
 from plain_language import sentences
 
@@ -31,6 +31,23 @@ class WritingSettings(BaseModel):
     word_count: int | None = Field(None, ge=1, le=5000)
     keywords: list[Keyword] = Field(default_factory=list, max_length=20)
     writing_samples: list[Sample] = Field(default_factory=list, max_length=5, repr=False)
+    output_format: Literal["original", "short_essay", "social_post"] = "original"
+    short_essay: bool = False
+    social_post: bool = False
+
+    @model_validator(mode="after")
+    def _sync_output_format(self) -> "WritingSettings":
+        if self.short_essay and self.social_post:
+            raise ValueError("Choose one output format: short_essay or social_post.")
+        if self.output_format == "short_essay":
+            self.short_essay = True
+        elif self.output_format == "social_post":
+            self.social_post = True
+        elif self.short_essay:
+            self.output_format = "short_essay"
+        elif self.social_post:
+            self.output_format = "social_post"
+        return self
 
     def author_profile(self) -> dict | None:
         if self._profile:

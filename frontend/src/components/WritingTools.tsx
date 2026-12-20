@@ -53,6 +53,24 @@ export function PreferencesPanel({ value, onChange }: { value: Preferences; onCh
             onChange({ ...value, keywords: [...new Set(e.target.value.split(',').map(k => k.trim()).filter(Boolean))] });
           }}/>
       </label>
+      <label>Output format
+        <select
+          value={value.output_format || 'original'}
+          onChange={e => {
+            const fmt = e.target.value as Preferences['output_format'];
+            onChange({
+              ...value,
+              output_format: fmt,
+              short_essay: fmt === 'short_essay',
+              social_post: fmt === 'social_post',
+            });
+          }}
+        >
+          <option value="original">Original structure</option>
+          <option value="short_essay">Short Essay (# Title + 3 paragraphs)</option>
+          <option value="social_post">Social Post</option>
+        </select>
+      </label>
     </div>
     <div className="voice-row">
       <span>Use exact capitalization for keywords. Language guides regional spelling and phrasing.</span>

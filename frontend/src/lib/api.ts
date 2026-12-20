@@ -71,6 +71,8 @@ export interface WritingProfile {
   connectors: string[];
 }
 
+export type OutputFormat = 'original' | 'short_essay' | 'social_post';
+
 export interface Preferences {
   tone?: string;
   audience?: string;
@@ -79,6 +81,9 @@ export interface Preferences {
   word_count?: number;
   keywords?: string[];
   use_profile?: boolean;
+  output_format?: OutputFormat;
+  short_essay?: boolean;
+  social_post?: boolean;
 }
 
 export interface RewriteRequest extends Preferences {
@@ -234,6 +239,8 @@ export interface RewriteResponse {
   paragraph_changes?: ParagraphChange[];
   token_usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number; llm_calls: number } | null;
   is_markdown?: boolean;
+  output_format?: OutputFormat;
+  short_essay_valid?: boolean | null;
 }
 
 export interface ApiError {

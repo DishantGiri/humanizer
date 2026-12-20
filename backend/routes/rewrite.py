@@ -24,6 +24,7 @@ from db import execute_query, fetch_all, fetch_one
 from humanize_pipeline import get_standard_pipeline
 from markdown_handler import has_markdown_syntax
 from nlp_analyzer import analyze_text_nlp
+from prompts.cloakwriter_prompts import matches_short_essay
 from rewriter import TextRewriter, generation_budget, get_token_usage
 from rewrite_quality import consistency_issue
 from routes.auth import UserResponse, get_current_user_from_token, get_optional_user_from_token
@@ -184,6 +185,8 @@ class RewriteResponse(BaseModel):
     paragraph_changes: list[dict] = Field(default_factory=list)
     token_usage: Optional[dict] = None
     is_markdown: bool = False
+    output_format: str = "original"
+    short_essay_valid: Optional[bool] = None
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
@@ -283,6 +286,8 @@ def _prepare_rewrite_context(request: RewriteRequest, user: Optional[UserRespons
         doc_title, text_body = _extract_document_title(clean_text)
 
     settings = WritingSettings.model_validate(request.model_dump(include=set(WritingSettings.model_fields)))
+    if settings.short_essay or settings.social_post:
+        doc_title, text_body = None, clean_text
     settings._language = detect_language(clean_text)
     if request.mode == RewriteMode.PERSONAL:
         if settings.use_profile:
@@ -313,7 +318,7 @@ def _execute_rewrite_pipeline(
     custom = bool(settings.model_dump(exclude_defaults=True))
     notes: list[str] = []
     level_val = int(request.level)
-    cache_mode = f"voice-v6:{request.mode.value}:lvl{level_val}" + (":md" if is_markdown else "")
+    cache_mode = f"voice-v6:{request.mode.value}:lvl{level_val}:fmt{settings.output_format}" + (":md" if is_markdown else "")
 
     cached_output = None if custom else get_cached_rewrite(clean_text, cache_mode, level_val)
     token_usage: Optional[dict] = None
@@ -358,8 +363,9 @@ def _execute_rewrite_pipeline(
                 detail="Text humanization service is temporarily busy. Please try again in a few seconds.",
             )
 
-    allow_reorder = level_val >= RewriteLevel.HEAVY or request.mode == RewriteMode.ADVANCED
-    issue = consistency_issue(clean_text, rewritten, allow_reorder=allow_reorder)
+    format_override = bool(settings.short_essay or settings.social_post)
+    allow_reorder = level_val >= RewriteLevel.HEAVY or request.mode == RewriteMode.ADVANCED or format_override
+    issue = consistency_issue(clean_text, rewritten, allow_reorder=allow_reorder, format_override=format_override)
     if issue:
         rewritten = clean_text
         notes.append("The draft failed a consistency check. The original text is shown.")
@@ -453,7 +459,9 @@ def _execute_rewrite_pipeline(
         sentence_changes=qa["sentence_changes"],
         paragraph_changes=qa["paragraph_changes"],
         token_usage=token_usage,
-        is_markdown=is_markdown,
+        is_markdown=is_markdown or settings.short_essay,
+        output_format=settings.output_format,
+        short_essay_valid=matches_short_essay(rewritten) if settings.short_essay else None,
     )
 
 

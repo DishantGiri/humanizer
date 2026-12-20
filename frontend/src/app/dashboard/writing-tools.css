@@ -47,7 +47,7 @@
 .preference-grid, .voice-facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
 .preference-grid { margin: 14px 0; }
 .preference-grid label { font-size: .82rem; font-weight: 600; display: grid; gap: 6px; color: var(--text-secondary); }
-.preference-grid input, .voice-panel textarea {
+.preference-grid input, .preference-grid select, .voice-panel textarea {
   min-width: 0;
   width: 100%;
   font: inherit;

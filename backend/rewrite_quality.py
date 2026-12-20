@@ -93,7 +93,7 @@ def _names(text: str) -> set[str]:
     }
 
 
-def consistency_issue(source: str, candidate: str, allow_reorder: bool = False) -> str | None:
+def consistency_issue(source: str, candidate: str, allow_reorder: bool = False, format_override: bool = False) -> str | None:
     """Return the first sign of a risky rewrite, with no text from the document."""
     if not candidate.strip():
         return "Empty rewrite."
@@ -129,9 +129,10 @@ def consistency_issue(source: str, candidate: str, allow_reorder: bool = False) 
         return "A question changed."
     if source.endswith((".", "!")) and not candidate.endswith((".", "!", '"', "”", ")", "]")):
         return "The rewrite may be incomplete."
-    if source.count("**") != candidate.count("**") or source.count("](") != candidate.count("]("):
+    if not format_override and (source.count("**") != candidate.count("**") or source.count("](") != candidate.count("](")):
         return "Inline formatting changed."
-    for a, b in ((source, candidate), (candidate, source)):
+    name_target_cand = re.sub(r"^#\s+[^\n]+\n*", "", candidate.strip()) if format_override else candidate
+    for a, b in ((source, candidate), (name_target_cand, source)):
         if not _names(a).issubset(set(re.findall(r"\b\w+\b", b))):
             return "A name or acronym may have changed."
     if not allow_reorder:
@@ -147,8 +148,8 @@ def consistency_issue(source: str, candidate: str, allow_reorder: bool = False) 
     return None
 
 
-def candidate_issue(source: str, candidate: str, allow_reorder: bool = False) -> str | None:
-    issue = consistency_issue(source, candidate, allow_reorder=allow_reorder)
+def candidate_issue(source: str, candidate: str, allow_reorder: bool = False, format_override: bool = False) -> str | None:
+    issue = consistency_issue(source, candidate, allow_reorder=allow_reorder, format_override=format_override)
     if issue or source == candidate:
         return issue
     before, after = len(source.split()), len(candidate.split())

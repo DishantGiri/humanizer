@@ -305,3 +305,86 @@ def test_cloakwriter_prompts_24_combinations_and_temperatures():
     with pytest.raises(ValueError):
         build_messages(text="", mode="academic", level="ultra")
 
+
+def test_cloakwriter_v3_72_combinations_and_short_essay_format(client):
+    from prompts.cloakwriter_prompts import (
+        EDITORIAL,
+        SHORT_ESSAY as CW_SHORT_ESSAY,
+        SOCIAL,
+        build_messages,
+        build_system_prompt,
+        matches_short_essay,
+    )
+
+    seen = set()
+    for mode in ("standard", "fluency", "natural", "professional", "academic", "creative"):
+        for level in ("light", "balanced", "advanced", "ultra"):
+            for fmt, kwargs in (
+                ("original", {"short_essay": False, "social_post": False}),
+                ("short_essay", {"short_essay": True, "social_post": False}),
+                ("social_post", {"short_essay": False, "social_post": True}),
+            ):
+                sp = build_system_prompt(mode=mode, level=level, **kwargs)
+                assert EDITORIAL in sp
+                if fmt == "short_essay":
+                    assert CW_SHORT_ESSAY in sp
+                elif fmt == "social_post":
+                    assert SOCIAL in sp
+                seen.add((mode, level, fmt, sp))
+                msgs = build_messages(text=SHORT_ESSAY, mode=mode, level=level, **kwargs)
+                assert msgs[0]["content"] == sp
+
+    assert len(seen) == 72
+
+    with pytest.raises(ValueError):
+        build_system_prompt(mode="natural", level="ultra", short_essay=True, social_post=True)
+
+    butwal_source = (
+        "Butwal is a lovely and growing city in Nepal's Lumbini Province's Rupandehi District. "
+        "It serves as a doorway between the Terai and the hilly areas and is located close to the base of the Chure Hills. "
+        "The city serves as a center for industry, trade, education, and transportation. "
+        "People travel to Butwal from all over Nepal in search of employment, education, and business possibilities. "
+        "They can find schools, colleges, hospitals, shopping malls, hotels, and markets. "
+        "Particularly well-known locations include Golpark, Amarpath, and Traffic Chowk. "
+        "Butwal attracts tourists with its natural beauty. The Tinau River flows through the city, "
+        "which is surrounded by verdant hills, rivers, and scenery. Families frequently congregate along the riverbanks "
+        "and at other locations including Manimukunda Sen Park, Siddhababa Temple, and Hill Park."
+    )
+    butwal_essay = (
+        "# Butwal, Nepal: An Essay\n\n"
+        "Butwal is a growing city in Rupandehi District, in Nepal's Lumbini Province. "
+        "It lies at the foot of the Chure Hills, where the Terai plains meet the hills.\n\n"
+        "People come to Butwal from across Nepal to study, find work or start a business. "
+        "The city is a centre for trade, industry, education and transport. "
+        "It has schools, colleges, hospitals, shopping centres, hotels and markets. "
+        "Traffic Chowk, Amarpath and Golpark are among its best-known areas.\n\n"
+        "The Tinau River flows through Butwal, and green hills surround the city. "
+        "Families often spend time along the riverbanks. "
+        "Other popular places to visit include Manimukunda Sen Park, Siddhababa Temple and Hill Park."
+    )
+    assert matches_short_essay(butwal_essay) is True
+    assert matches_short_essay("Plain text without H1 heading.") is False
+    assert matches_short_essay("# Heading\n\nOnly one body paragraph.") is False
+
+    # End-to-end /api/rewrite with short_essay=True
+    with patch("rewriter.TextRewriter._call_llm", return_value=butwal_essay) as mock_llm:
+        resp = client.post(
+            "/api/rewrite",
+            json={"text": butwal_source, "mode": "natural", "level": 4, "short_essay": True},
+        )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["output_format"] == "short_essay"
+    assert data["short_essay_valid"] is True
+    assert data["is_markdown"] is True
+    assert data["rewritten_text"].startswith("# Butwal, Nepal: An Essay\n\n")
+    assert "Short Essay" in mock_llm.call_args_list[0].args[0]
+
+    # Mutual exclusion rejected cleanly
+    bad_resp = client.post(
+        "/api/rewrite",
+        json={"text": butwal_source, "mode": "natural", "level": 4, "short_essay": True, "social_post": True},
+    )
+    assert bad_resp.status_code == 422
+
+

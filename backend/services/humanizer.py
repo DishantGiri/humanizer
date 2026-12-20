@@ -30,6 +30,7 @@ from rewrite_quality import candidate_issue, consistency_issue, reading_cost
 from services.document_analyzer import analyze_document
 from services.document_processor import check_not_cancelled
 from services.prompt_manager import build_naturalness_polish_prompt, build_targeted_section_prompt
+from prompts.cloakwriter_prompts import matches_short_essay
 from services.semantic_validator import validate_paragraphs_and_document
 from writing import WritingSettings, style_profile, writing_profile
 
@@ -107,8 +108,9 @@ class SevenStageHumanizeEngine:
         structured_ideas = doc_intel["structured_ideas"]
         _emit(on_progress, 3, "Building structured representation of ideas")
 
-        allow_reorder = level_val >= RewriteLevel.HEAVY or mode == RewriteMode.ADVANCED
-        flexible = (mode == RewriteMode.ADVANCED or level_val >= RewriteLevel.HEAVY) and not preserve_markdown
+        format_override = bool(settings.short_essay or settings.social_post)
+        allow_reorder = level_val >= RewriteLevel.HEAVY or mode == RewriteMode.ADVANCED or format_override
+        flexible = format_override or ((mode == RewriteMode.ADVANCED or level_val >= RewriteLevel.HEAVY) and not preserve_markdown)
         parts = [text.strip()] if flexible else _BREAK.split(text.strip())
         originals = parts[::2]
         steps: list[dict] = []
@@ -157,7 +159,12 @@ class SevenStageHumanizeEngine:
                 issues.append("Keep every paragraph in its original position.")
             else:
                 for i, (source, draft) in enumerate(zip(originals, drafts)):
-                    problem = candidate_issue(source, draft, allow_reorder=allow_reorder)
+                    problem = candidate_issue(source, draft, allow_reorder=allow_reorder, format_override=format_override)
+                    if settings.short_essay and not matches_short_essay(draft):
+                        problem = (
+                            "Format the output as one Markdown H1 heading ('# Topic: An Essay'), "
+                            "followed by a blank line and exactly three prose paragraphs separated by blank lines."
+                        )
                     if settings.changed_keyword(source, draft):
                         problem = "Restore the exact protected keywords."
                     if settings.copied_sample(source, draft):
@@ -166,9 +173,9 @@ class SevenStageHumanizeEngine:
                         issues.append(problem)
                         continue
 
-                    if not personal and not preserve_register and level_val < RewriteLevel.HEAVY:
+                    if not personal and not preserve_register and not format_override and level_val < RewriteLevel.HEAVY:
                         polished = local_edit(draft)
-                        if not candidate_issue(source, polished, allow_reorder=allow_reorder):
+                        if not candidate_issue(source, polished, allow_reorder=allow_reorder, format_override=format_override):
                             draft = polished
 
                     current = parts[2 * i]
@@ -349,6 +356,9 @@ class SevenStageHumanizeEngine:
                 prefix, body = match.groups() if match else ("", line)
                 output.append(prefix + edit(body) if len(body.split()) >= 3 else line)
             return "\n".join(output)
+
+        if settings and (settings.short_essay or settings.social_post):
+            return rewrite_block(text, structured=False)
 
         if preserve_markdown or any(_LIST.match(line) for line in text.split("\n")):
             chunks: list[str] = []
