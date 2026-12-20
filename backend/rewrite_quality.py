@@ -47,6 +47,13 @@ _COMMON_CAPS = {
     "These", "Those", "But", "And", "Or", "So", "Yet", "Nor", "Not",
 }
 
+_GENERIC_GEO_CAPS = {
+    "Hills", "Hill", "Range", "Valley", "Plains", "Plain", "River", "Lake",
+    "Park", "City", "Town", "District", "Province", "State", "Country",
+    "Region", "Street", "Road", "Avenue", "University", "College", "School",
+    "Hospital", "Temple", "Center", "Centre", "Department", "Committee",
+}
+
 
 def protected_facts(text: str) -> dict:
     """Collect reminders for the editor without inferring new facts."""
@@ -82,11 +89,12 @@ def _directions(text: str) -> set[bool]:
     return {bool(_DOWN.fullmatch(word)) for word in _DIRECTION.findall(text.lower())}
 
 
-def _names(text: str) -> set[str]:
+def _names(text: str, allow_reorder: bool = False) -> set[str]:
     """Acronyms, mixed-case brands and capitalized words inside sentences."""
+    skip = _COMMON_CAPS | (_GENERIC_GEO_CAPS if allow_reorder else set())
     return {
         m[0] for m in re.finditer(r"\b[A-Z][a-zA-Z]+\b", text)
-        if m[0] not in _COMMON_CAPS and (
+        if m[0] not in skip and (
             m[0].isupper() or not m[0].istitle()
             or (m.start() > 0 and text[:m.start()].rstrip(" \t")[-1:] not in ".?!\n:>\"“;—")
         )
@@ -104,8 +112,8 @@ def consistency_issue(source: str, candidate: str, allow_reorder: bool = False, 
     if Counter(LITERAL.findall(source)) != Counter(LITERAL.findall(candidate)):
         return "A quotation, citation, link, formula or code span changed."
     if (Counter(_NUMBER.findall(source)) != Counter(_NUMBER.findall(candidate))
-            or Counter(_QUANTITY.findall(source.lower())) != Counter(_QUANTITY.findall(candidate.lower()))
-            or Counter(_DATE.findall(source)) != Counter(_DATE.findall(candidate))):
+            or Counter(_DATE.findall(source)) != Counter(_DATE.findall(candidate))
+            or (not allow_reorder and Counter(_QUANTITY.findall(source.lower())) != Counter(_QUANTITY.findall(candidate.lower())))):
         return "A number, unit or date changed."
     if Counter(_RELATIVE_DATE.findall(source.lower())) != Counter(_RELATIVE_DATE.findall(candidate.lower())):
         return "Keep relative dates and time references intact."
@@ -117,7 +125,9 @@ def consistency_issue(source: str, candidate: str, allow_reorder: bool = False, 
     before, after = _directions(source), _directions(candidate)
     if before and after and before != after:
         return "A comparison may have been reversed."
-    if len(_NEGATIVE.findall(source)) != len(_NEGATIVE.findall(candidate)):
+    if not allow_reorder and len(_NEGATIVE.findall(source)) != len(_NEGATIVE.findall(candidate)):
+        return "A negative statement may have changed."
+    if allow_reorder and (bool(_NEGATIVE.search(source)) != bool(_NEGATIVE.search(candidate))):
         return "A negative statement may have changed."
     if allow_reorder:
         if Counter(_qualifiers(source, strict_only=True)) != Counter(_qualifiers(candidate, strict_only=True)):
@@ -132,9 +142,16 @@ def consistency_issue(source: str, candidate: str, allow_reorder: bool = False, 
     if not format_override and (source.count("**") != candidate.count("**") or source.count("](") != candidate.count("](")):
         return "Inline formatting changed."
     name_target_cand = re.sub(r"^#\s+[^\n]+\n*", "", candidate.strip()) if format_override else candidate
-    for a, b in ((source, candidate), (name_target_cand, source)):
-        if not _names(a).issubset(set(re.findall(r"\b\w+\b", b))):
+    # In Heavy/Ultra/format-override mode, ensure original proper nouns stay present in the
+    # rewritten output (including H1 titles); don't reject explanatory acronyms introduced in prose.
+    if allow_reorder:
+        missing_src_names = _names(source, allow_reorder=True) - set(re.findall(r"\b\w+\b", candidate))
+        if missing_src_names:
             return "A name or acronym may have changed."
+    else:
+        for a, b in ((source, candidate), (name_target_cand, source)):
+            if not _names(a).issubset(set(re.findall(r"\b\w+\b", b))):
+                return "A name or acronym may have changed."
     if not allow_reorder:
         # A name at the very start of a sentence is hard to distinguish from
         # an ordinary capitalized word. Catch direct subject substitutions.

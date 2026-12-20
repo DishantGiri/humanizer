@@ -3,13 +3,14 @@ API routes for the rewrite pipeline, linguistic/quality analysis, streaming prog
 background jobs, and individual sentence alternatives.
 """
 
+import hashlib
 import io
 import json
 import logging
 import queue
 import threading
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, UploadFile
@@ -19,7 +20,15 @@ from pydantic import BaseModel, Field, model_validator
 from ai_checker import AICheckEngine
 from analyzer import analyze
 from cache_limiter import get_cached_rewrite, is_rate_limited, set_cached_rewrite
-from config import MAX_INPUT_LENGTH, MIN_INPUT_WORDS, RewriteLevel, RewriteMode
+from config import (
+    GEMINI_MODEL,
+    GROQ_MODEL,
+    MAX_INPUT_LENGTH,
+    MIN_INPUT_WORDS,
+    OPENROUTER_MODEL,
+    RewriteLevel,
+    RewriteMode,
+)
 from db import execute_query, fetch_all, fetch_one
 from humanize_pipeline import get_standard_pipeline
 from markdown_handler import has_markdown_syntax
@@ -153,6 +162,9 @@ class AnalysisEnvelope(BaseModel):
     before: dict
     after: dict
     semantic_similarity: Optional[float] = None
+    paraphrasing_depth: Optional[float] = None
+    factual_preservation: Optional[float] = None
+    content_type: Optional[str] = None
     changed_sentences: Optional[int] = None
     preserved_entities: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
@@ -235,7 +247,7 @@ def _prepare_rewrite_context(request: RewriteRequest, user: Optional[UserRespons
 
     daily_usage_count = 0
     if user:
-        today_start = datetime.utcnow().strftime("%Y-%m-%d 00:00:00")
+        today_start = datetime.now(timezone.utc).strftime("%Y-%m-%d 00:00:00")
         daily_usage_row = fetch_one(
             "SELECT COUNT(*) as cnt FROM history WHERE user_id = ? AND created_at >= ?",
             (user.id, today_start),
@@ -318,7 +330,11 @@ def _execute_rewrite_pipeline(
     custom = bool(settings.model_dump(exclude_defaults=True))
     notes: list[str] = []
     level_val = int(request.level)
-    cache_mode = f"voice-v6:{request.mode.value}:lvl{level_val}:fmt{settings.output_format}" + (":md" if is_markdown else "")
+    from prompts import build_rewrite_prompt as _build_sys_prompt
+    _sys_for_hash, _ = _build_sys_prompt("cache_key_probe", request.mode, request.level, preserve_markdown=is_markdown, settings=settings)
+    _model_sig = f"{GROQ_MODEL}|{OPENROUTER_MODEL}|{GEMINI_MODEL}"
+    prompt_digest = hashlib.sha256(f"{_sys_for_hash}\0{_model_sig}".encode("utf-8")).hexdigest()[:8]
+    cache_mode = f"voice-v7:{prompt_digest}:{request.mode.value}:lvl{level_val}:fmt{settings.output_format}" + (":md" if is_markdown else "")
 
     cached_output = None if custom else get_cached_rewrite(clean_text, cache_mode, level_val)
     token_usage: Optional[dict] = None
@@ -409,7 +425,7 @@ def _execute_rewrite_pipeline(
 
         hist_id = str(uuid.uuid4())
         word_cnt = rewritten_stats["word_count"]
-        created_at = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+        created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         q_hist = """
             INSERT INTO history (id, user_id, original_text, rewritten_text, mode, level, word_count, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -425,6 +441,9 @@ def _execute_rewrite_pipeline(
         before=original_stats,
         after=rewritten_stats,
         semantic_similarity=qa["semantic_similarity"],
+        paraphrasing_depth=qa["paraphrasing_depth"],
+        factual_preservation=qa["factual_preservation"],
+        content_type=qa["content_type"],
         changed_sentences=qa["changed_sentences"],
         preserved_entities=qa["preserved_entities"],
         warnings=qa["warnings"],
@@ -496,6 +515,9 @@ def analyze_pair(request: AnalyzePairRequest):
             "before": qa["before"],
             "after": qa["after"],
             "semantic_similarity": qa["semantic_similarity"],
+            "paraphrasing_depth": qa["paraphrasing_depth"],
+            "factual_preservation": qa["factual_preservation"],
+            "content_type": qa["content_type"],
             "changed_sentences": qa["changed_sentences"],
             "preserved_entities": qa["preserved_entities"],
             "warnings": qa["warnings"],

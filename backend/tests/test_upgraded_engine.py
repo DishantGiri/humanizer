@@ -399,3 +399,89 @@ def test_cloakwriter_v3_72_combinations_and_short_essay_format(client):
     assert bad_resp.status_code == 422
 
 
+def test_cloakwriter_v5_engine_and_separate_scores(client):
+    from prompts.cloakwriter_v5 import (
+        CLOAKWRITER_MASTER_PROMPT,
+        DEFAULT_SETTINGS,
+        EDITING_LEVELS,
+        EDITORIAL_REVIEW_PROMPT,
+        WRITING_MODES,
+        build_editorial_review_messages,
+        build_humanizer_messages,
+        detect_content_type,
+    )
+    from prompts import build_naturalness_polish_prompt, build_rewrite_prompt
+
+    assert DEFAULT_SETTINGS["mode"] == "natural"
+    assert DEFAULT_SETTINGS["level"] == "ultra"
+    assert DEFAULT_SETTINGS["temperature"] == 0.7
+    assert DEFAULT_SETTINGS["top_p"] == 1.0
+    assert DEFAULT_SETTINGS["max_retries"] == 2
+    assert DEFAULT_SETTINGS["forced_word_replacement"] is False
+
+    seen = set()
+    for mode in WRITING_MODES:
+        for level in EDITING_LEVELS:
+            msgs = build_humanizer_messages(
+                text=SHORT_ESSAY,
+                mode=mode,
+                level=level,
+                writing_sample="Short direct prose.",
+                protected_keywords=["edge cases"],
+            )
+            assert msgs[0]["role"] == "system"
+            assert CLOAKWRITER_MASTER_PROMPT in msgs[0]["content"]
+            payload = json.loads(msgs[1]["content"])
+            assert payload["protected_keywords"] == ["edge cases"]
+            assert payload["content_type"]
+            seen.add(msgs[0]["content"])
+    assert len(seen) == 24
+
+    review_msgs = build_editorial_review_messages(SHORT_ESSAY, SHORT_ESSAY, mode="natural", level="ultra")
+    assert EDITORIAL_REVIEW_PROMPT in review_msgs[0]["content"]
+    assert json.loads(review_msgs[1]["content"])["original"] == SHORT_ESSAY
+
+    with pytest.raises(ValueError):
+        build_humanizer_messages("   ", mode="natural", level="ultra")
+    with pytest.raises(ValueError):
+        build_humanizer_messages(SHORT_ESSAY, mode="bad", level="ultra")
+    with pytest.raises(ValueError):
+        build_humanizer_messages(SHORT_ESSAY, mode="natural", level="bad")
+
+    assert detect_content_type("Hello") == "single_word"
+    assert detect_content_type("Abstract\nThe study applies a new methodology. References [1].") == "research_paper"
+    assert detect_content_type("Dear Team,\nPlease review the draft.\nBest regards,\nSam") == "email"
+    assert detect_content_type(TECHNICAL_TEXT) == "technical_documentation"
+
+    # build_rewrite_prompt & build_naturalness_polish_prompt wire V5 for Ultra/Paraphrase
+    sys_v5, usr_v5 = build_rewrite_prompt(SHORT_ESSAY, RewriteMode.NATURAL, RewriteLevel.ULTRA)
+    assert CLOAKWRITER_MASTER_PROMPT in sys_v5
+    assert '"content_type":' in usr_v5
+    rev_v5, _ = build_naturalness_polish_prompt(SHORT_ESSAY, SHORT_ESSAY, RewriteMode.NATURAL, RewriteLevel.ULTRA)
+    assert EDITORIAL_REVIEW_PROMPT in rev_v5
+
+    # Separate paraphrasing_depth and factual_preservation scores
+    same_val = validate_paragraphs_and_document(NAMES_AND_STATS_TEXT, NAMES_AND_STATS_TEXT, level=RewriteLevel.ULTRA)
+    assert same_val["paraphrasing_depth"] == 0.0
+    assert same_val["factual_preservation"] == 100.0
+
+    deep_rewrite = (
+        "Backed by $4.2 million over three years, a clinical study reported by Dr. Elena Rostova saw 68% of its 1,250 "
+        "subjects lower blood pressure by 12.5 mmHg within 16 weeks. "
+        "Following the March 14, 2025 briefing covering patients across Boston and Zurich, the World Health Organization "
+        "referenced those clinical results."
+    )
+    deep_val = validate_paragraphs_and_document(NAMES_AND_STATS_TEXT, deep_rewrite, level=RewriteLevel.ULTRA)
+    assert deep_val["paraphrasing_depth"] > 20.0
+    assert deep_val["factual_preservation"] >= 85.0
+
+    with patch("rewriter.TextRewriter._call_llm", return_value=deep_rewrite):
+        resp = client.post("/api/rewrite", json={"text": NAMES_AND_STATS_TEXT, "mode": "natural", "level": 4})
+    assert resp.status_code == 200
+    analysis = resp.json()["analysis"]
+    assert analysis["paraphrasing_depth"] > 20.0
+    assert analysis["factual_preservation"] >= 85.0
+    assert analysis["content_type"]
+
+
+

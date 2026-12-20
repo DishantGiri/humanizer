@@ -2,6 +2,7 @@
 FastAPI application entry point.
 """
 
+from contextlib import asynccontextmanager
 import os
 import re
 import logging
@@ -28,10 +29,29 @@ logger = logging.getLogger(__name__)
 
 # ── App ─────────────────────────────────────────────────────────────────────
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Pre-warm NLP models and sentence embeddings once per worker on server startup."""
+    try:
+        from similarity import load_embedding_model
+        if load_embedding_model() is not None:
+            logger.info("Local embedding model loaded.")
+    except Exception as err:
+        logger.info("Embedding pre-warm skipped: %s", type(err).__name__)
+    try:
+        from services.linguistic_analyzer import get_spacy_nlp
+        if get_spacy_nlp() is not None:
+            logger.info("spaCy NLP model loaded.")
+    except Exception as err:
+        logger.info("spaCy pre-warm skipped: %s", type(err).__name__)
+    yield
+
+
 app = FastAPI(
     title="CloakWriter API",
     description="AI-powered text humanizer API.",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # ── Allowed Origins ──────────────────────────────────────────────────────────
@@ -158,23 +178,6 @@ async def global_exception_handler(request: Request, exc: Exception):
         content={"detail": "An internal server error occurred. Please try again later."},
         headers=headers,
     )
-
-
-@app.on_event("startup")
-async def startup_event():
-    """Pre-warm NLP models and sentence embeddings once per worker on server startup."""
-    try:
-        from similarity import load_embedding_model
-        if load_embedding_model() is not None:
-            logger.info("Local embedding model loaded.")
-    except Exception as err:
-        logger.info("Embedding pre-warm skipped: %s", type(err).__name__)
-    try:
-        from services.linguistic_analyzer import get_spacy_nlp
-        if get_spacy_nlp() is not None:
-            logger.info("spaCy NLP model loaded.")
-    except Exception as err:
-        logger.info("spaCy pre-warm skipped: %s", type(err).__name__)
 
 
 # ── Routes ──────────────────────────────────────────────────────────────────

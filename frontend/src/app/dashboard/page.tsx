@@ -606,6 +606,22 @@ export default function DashboardPage() {
     }
   };
 
+  const replaceAtOccurrence = (text: string, target: string, replacement: string, occurrenceHint: number): string => {
+    const positions: number[] = [];
+    let searchFrom = 0;
+    while (searchFrom <= text.length) {
+      const idx = text.indexOf(target, searchFrom);
+      if (idx === -1) break;
+      positions.push(idx);
+      searchFrom = idx + Math.max(1, target.length);
+    }
+    if (!positions.length) return text;
+    const chosenPos = positions.length === 1
+      ? positions[0]
+      : positions[Math.min(occurrenceHint, positions.length - 1)];
+    return `${text.slice(0, chosenPos)}${replacement}${text.slice(chosenPos + target.length)}`;
+  };
+
   const handleToggleSentence = (index: number, useOriginal: boolean) => {
     if (!result?.sentence_changes?.length) return;
     const target = result.sentence_changes.find((s) => s.index === index);
@@ -614,7 +630,10 @@ export default function DashboardPage() {
     const toText = useOriginal ? target.original : target.rewritten;
     const current = result.rewritten_text ?? result.rewritten;
     if (!current.includes(fromText)) return;
-    applyCompletedTextUpdate(current.replace(fromText, toText));
+    const priorMatches = result.sentence_changes
+      .filter((s) => s.index < index && (useOriginal ? s.rewritten : s.original) === fromText)
+      .length;
+    applyCompletedTextUpdate(replaceAtOccurrence(current, fromText, toText, priorMatches));
   };
 
   const handleToggleParagraph = (index: number, useOriginal: boolean) => {
@@ -624,8 +643,17 @@ export default function DashboardPage() {
     const fromText = useOriginal ? target.rewritten : target.original;
     const toText = useOriginal ? target.original : target.rewritten;
     const current = result.rewritten_text ?? result.rewritten;
+    const parts = current.split(/\n{2,}/);
+    if (index < parts.length && parts[index].trim() === fromText.trim()) {
+      parts[index] = toText;
+      applyCompletedTextUpdate(parts.join('\n\n'));
+      return;
+    }
     if (!current.includes(fromText)) return;
-    applyCompletedTextUpdate(current.replace(fromText, toText));
+    const priorMatches = result.paragraph_changes
+      .filter((p) => p.index < index && (useOriginal ? p.rewritten : p.original) === fromText)
+      .length;
+    applyCompletedTextUpdate(replaceAtOccurrence(current, fromText, toText, priorMatches));
   };
 
   const handleRequestAlternatives = async (sentence: string): Promise<string[]> => {
@@ -727,7 +755,7 @@ export default function DashboardPage() {
     const target = e.currentTarget;
     const start = target.selectionStart ?? inputText.length;
     const end = target.selectionEnd ?? inputText.length;
-    const combined = `${inputText.slice(0, start)}${pasted}${inputText.slice(end)}`.slice(0, 10000);
+    const combined = `${inputText.slice(0, start)}${pasted}${inputText.slice(end)}`.slice(0, 40000);
     setInputText(combined);
     setInputViewMode('wysiwyg');
   };
@@ -1339,8 +1367,8 @@ export default function DashboardPage() {
                         <button
                           type="button"
                           className="card-header-action-btn"
-                          onClick={() => handleDownload(outputText)}
-                          title="Download plain text (.txt)"
+                          onClick={() => handleDownload(outputIsMarkdown && outputViewMode === 'wysiwyg' ? stripMarkdown(outputText) : outputText)}
+                          title={outputIsMarkdown && outputViewMode === 'wysiwyg' ? "Download plain text (.txt)" : "Download text (.txt)"}
                           aria-label="Download humanized plain text"
                         >
                           <Download size={16} />

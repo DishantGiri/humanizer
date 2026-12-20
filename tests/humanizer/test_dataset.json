@@ -1,0 +1,682 @@
+{
+  "schema_version": "1.0",
+  "description": "30 original categorized test documents across lengths 10-2000 words plus separate genuine human-written provenance samples.",
+  "documents": [
+    {
+      "id": "doc_01_general_paragraph",
+      "category": "General paragraphs",
+      "target_words": 50,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Community libraries often act as quiet anchors in busy neighborhoods. Visitors borrow books, attend evening workshops, and use reliable internet access without paying a fee. In recent surveys, librarians noted that teens and older adults frequently share the same reading rooms during winter afternoons to study, read newspapers, and stay warm.",
+      "expected_facts": {
+        "negatives": [
+          "without"
+        ]
+      }
+    },
+    {
+      "id": "doc_02_school_essay",
+      "category": "School essays",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Bicycle lanes make daily travel safer for students commuting to school. When painted paths are separated from heavy car traffic by concrete curbs, younger riders feel more confident turning at busy intersections.\n\nCities that added protected routes near elementary schools saw fewer missed morning bells and less congestion outside drop-off gates. Parents also spent less time idling in parking lines each Tuesday and Thursday. Over a full school year, small street improvements encourage healthier habits and give families a reliable alternative whenever fuel prices climb unexpectedly.",
+      "expected_facts": {
+        "dates": [
+          "Tuesday",
+          "Thursday"
+        ]
+      }
+    },
+    {
+      "id": "doc_03_university_assignment",
+      "category": "University assignments",
+      "target_words": 250,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Urban heat islands occur when dense asphalt roads and concrete roofs absorb solar radiation during daylight hours and release it slowly after sunset. Consequently, downtown districts can measure 3 to 5°C warmer than shaded residential suburbs.\n\nIn comparative fieldwork conducted between June 2022 and August 2023, researchers examined 18 city blocks in Phoenix and Madrid. Blocks with street-tree canopy exceeding 35% lowered afternoon pavement temperatures significantly compared with unshaded arterial roads.\n\nHowever, planting trees alone does not resolve nighttime heat retention if building ventilation remains restricted. Planners must evaluate albedo coatings, permeable pavements, and corridor airflow together when designing climate-resilient neighborhoods.\n\nThese findings suggest that municipal adaptation strategies work best when physical infrastructure upgrades are paired with targeted shade access near transit stops and public clinics.\n\nUrban heat islands occur when dense asphalt roads and concrete roofs absorb solar radiation during daylight hours and release it slowly after sunset. Consequently, downtown districts can measure 3 to 5°C warmer than shaded residential suburbs.\n\nIn comparative fieldwork conducted between June 2022 and August 2023, researchers examined 18 city blocks in Phoenix and Madrid. Blocks with street-tree canopy exceeding 35% lowered afternoon pavement temperatures significantly compared with unshaded arterial roads.\n\nHowever, planting trees alone does not resolve nighttime heat retention if building ventilation remains restricted. Planners must evaluate albedo coatings, permeable pavements, and corridor airflow together when designing climate-resilient neighborhoods.\n\nThese findings suggest that municipal adaptation strategies work best when physical infrastructure upgrades are paired with targeted shade access near transit stops and public clinics.",
+      "expected_facts": {
+        "numbers": [
+          "3",
+          "5°C",
+          "18",
+          "35%"
+        ],
+        "dates": [
+          "June",
+          "2022",
+          "August",
+          "2023"
+        ],
+        "entities": [
+          "Phoenix",
+          "Madrid"
+        ],
+        "negatives": [
+          "not"
+        ]
+      }
+    },
+    {
+      "id": "doc_04_research_paper",
+      "category": "Research papers",
+      "target_words": 500,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Abstract: This longitudinal study evaluates whether automated schema validation reduces integration defects across distributed microservices. We analyzed 420 production deployments between January 2023 and December 2024 using fixed-effects regression models (Smith et al., 2024).\n\nMethodology: Engineering teams were divided into a control cohort of 14 services and a treatment cohort of 16 services enforcing strict contract testing prior to merge. Rollback counts, mean time to recovery, and payload deserialization errors were logged continuously via OpenTelemetry collectors.\n\nResults: Teams adopting automated contract checks experienced a 38% reduction in breaking API incidents (p < 0.01). Median recovery time improved from 44 minutes to 19 minutes, although initial pipeline execution latency increased by 11% due to schema compilation overhead.\n\nLimitations: Because all observed services operated inside one cloud provider region, these findings may not generalize to hybrid edge networks with intermittent connectivity. Future experiments should isolate asynchronous event brokers from synchronous HTTP gateways.\n\nAbstract: This longitudinal study evaluates whether automated schema validation reduces integration defects across distributed microservices. We analyzed 420 production deployments between January 2023 and December 2024 using fixed-effects regression models (Smith et al., 2024).\n\nMethodology: Engineering teams were divided into a control cohort of 14 services and a treatment cohort of 16 services enforcing strict contract testing prior to merge. Rollback counts, mean time to recovery, and payload deserialization errors were logged continuously via OpenTelemetry collectors.\n\nResults: Teams adopting automated contract checks experienced a 38% reduction in breaking API incidents (p < 0.01). Median recovery time improved from 44 minutes to 19 minutes, although initial pipeline execution latency increased by 11% due to schema compilation overhead.\n\nLimitations: Because all observed services operated inside one cloud provider region, these findings may not generalize to hybrid edge networks with intermittent connectivity. Future experiments should isolate asynchronous event brokers from synchronous HTTP gateways.\n\nAbstract: This longitudinal study evaluates whether automated schema validation reduces integration defects across distributed microservices. We analyzed 420 production deployments between January 2023 and December 2024 using fixed-effects regression models (Smith et al., 2024).\n\nMethodology: Engineering teams were divided into a control cohort of 14 services and a treatment cohort of 16 services enforcing strict contract testing prior to merge. Rollback counts, mean time to recovery, and payload deserialization errors were logged continuously via OpenTelemetry collectors.\n\nResults: Teams adopting automated contract checks experienced a 38% reduction in breaking API incidents (p < 0.01). Median recovery time improved from 44 minutes to 19 minutes, although initial pipeline execution latency increased by 11% due to schema compilation overhead.\n\nLimitations: Because all observed services operated inside one cloud provider region, these findings may not generalize to hybrid edge networks with intermittent connectivity. Future experiments should isolate asynchronous event brokers from synchronous HTTP gateways.\n\nAbstract: This longitudinal study evaluates whether automated schema validation reduces integration defects across distributed microservices. We analyzed 420 production deployments between January 2023 and December 2024 using fixed-effects regression models (Smith et al., 2024).\n\nMethodology: Engineering teams were divided into a control cohort of 14 services and a treatment cohort of 16 services enforcing strict contract testing prior to merge. Rollback counts, mean time to recovery, and payload deserialization errors were logged continuously via OpenTelemetry collectors.",
+      "expected_facts": {
+        "numbers": [
+          "420",
+          "14",
+          "16",
+          "38%",
+          "44",
+          "19",
+          "11%"
+        ],
+        "citations": [
+          "(Smith et al., 2024)"
+        ],
+        "entities": [
+          "OpenTelemetry"
+        ],
+        "negatives": [
+          "not"
+        ]
+      }
+    },
+    {
+      "id": "doc_05_technology_article",
+      "category": "Technology articles",
+      "target_words": 250,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Edge caching has transformed how modern web applications handle sudden traffic spikes. Instead of routing every static asset or read-only API response back to a central database in Virginia, providers serve copies from points of presence closer to the reader.\n\nLower network distance trims round-trip latency from roughly 180 ms to under 25 ms for international users. Teams must still manage cache invalidation carefully, because stale product prices or outdated permission flags can break checkout flows.\n\nHybrid patterns now pair short TTL windows with explicit webhook purges whenever editors publish new content. Monitoring hit ratios alongside origin CPU usage ensures infrastructure savings translate directly into predictable response times.\n\nEdge caching has transformed how modern web applications handle sudden traffic spikes. Instead of routing every static asset or read-only API response back to a central database in Virginia, providers serve copies from points of presence closer to the reader.\n\nLower network distance trims round-trip latency from roughly 180 ms to under 25 ms for international users. Teams must still manage cache invalidation carefully, because stale product prices or outdated permission flags can break checkout flows.\n\nHybrid patterns now pair short TTL windows with explicit webhook purges whenever editors publish new content. Monitoring hit ratios alongside origin CPU usage ensures infrastructure savings translate directly into predictable response times.\n\nEdge caching has transformed how modern web applications handle sudden traffic spikes. Instead of routing every static asset or read-only API response back to a central database in Virginia, providers serve copies from points of presence closer to the reader.",
+      "expected_facts": {
+        "numbers": [
+          "180 ms",
+          "25 ms"
+        ],
+        "entities": [
+          "Virginia"
+        ]
+      }
+    },
+    {
+      "id": "doc_06_business_report",
+      "category": "Business reports",
+      "target_words": 250,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Quarterly Revenue Summary: Total operating revenue rose by 14.2% year over year to $8.4 million in Q3 2025. Subscription renewals contributed $6.1 million, while enterprise onboarding services added $2.3 million across 19 new contracts.\n\nOperating expenses increased by 6.5% primarily because cloud storage expenditures climbed following regional redundancy upgrades in Frankfurt and Tokyo. Gross margin held steady at 71.4%, beating the initial forecast of 69.0%.\n\nManagement recommends allocating $450,000 toward customer retention tooling in Q4. Without faster onboarding documentation, mid-market churn could climb back toward 4.2% before year-end.\n\nQuarterly Revenue Summary: Total operating revenue rose by 14.2% year over year to $8.4 million in Q3 2025. Subscription renewals contributed $6.1 million, while enterprise onboarding services added $2.3 million across 19 new contracts.\n\nOperating expenses increased by 6.5% primarily because cloud storage expenditures climbed following regional redundancy upgrades in Frankfurt and Tokyo. Gross margin held steady at 71.4%, beating the initial forecast of 69.0%.\n\nManagement recommends allocating $450,000 toward customer retention tooling in Q4. Without faster onboarding documentation, mid-market churn could climb back toward 4.2% before year-end.\n\nQuarterly Revenue Summary: Total operating revenue rose by 14.2% year over year to $8.4 million in Q3 2025. Subscription renewals contributed $6.1 million, while enterprise onboarding services added $2.3 million across 19 new contracts.\n\nOperating expenses increased by 6.5% primarily because cloud storage expenditures climbed following regional redundancy upgrades in Frankfurt and Tokyo. Gross margin held steady at 71.4%, beating the initial forecast of 69.0%.\n\nManagement recommends allocating $450,000 toward customer retention tooling in Q4. Without faster onboarding documentation, mid-market churn could climb back toward 4.2% before year-end.",
+      "expected_facts": {
+        "numbers": [
+          "14.2%",
+          "$8.4 million",
+          "$6.1 million",
+          "$2.3 million",
+          "19",
+          "6.5%",
+          "71.4%",
+          "69.0%",
+          "$450,000",
+          "4.2%"
+        ],
+        "entities": [
+          "Frankfurt",
+          "Tokyo"
+        ],
+        "negatives": [
+          "Without"
+        ]
+      }
+    },
+    {
+      "id": "doc_07_marketing_content",
+      "category": "Marketing content",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "FieldNotes keeps project updates organized in one shared workspace. Instead of hunting through scattered email threads, your team can pin weekly milestones, link design mockups, and check outstanding blockers before Monday stand-up.\n\nEach board exports clean PDF summaries in seconds, so clients always see current delivery dates without waiting on manual slide decks. Starter plans cover up to 10 active projects at $12 per seat each month, and teams can upgrade or cancel whenever schedules shift.",
+      "expected_facts": {
+        "numbers": [
+          "10",
+          "$12"
+        ],
+        "entities": [
+          "FieldNotes"
+        ]
+      }
+    },
+    {
+      "id": "doc_08_product_description",
+      "category": "Product descriptions",
+      "target_words": 50,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "The Northwind 32-oz insulated flask uses double-wall stainless steel to keep water cold for 24 hours and coffee hot for 12 hours. A leak-resistant spout lid fits standard backpack pockets, and the matte powder coat resists scratches during daily commutes or weekend trail hikes.",
+      "expected_facts": {
+        "numbers": [
+          "32",
+          "24 hours",
+          "12 hours"
+        ],
+        "entities": [
+          "Northwind"
+        ]
+      }
+    },
+    {
+      "id": "doc_09_professional_email",
+      "category": "Professional emails",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Dear Priya,\n\nThank you for sending the revised vendor contract on Wednesday. Our legal team reviewed sections 4 and 7 and requested one clarification regarding the 30-day termination notice window. Could you confirm whether unused prepaid credits are refundable if we end the pilot early?\n\nOnce that clause is updated, I will circulate the document for final sign-off before Friday at 5:00 PM. Please let me know if a 15-minute call tomorrow helps resolve the wording quickly.\n\nBest regards,\nDaniel",
+      "expected_facts": {
+        "numbers": [
+          "4",
+          "7",
+          "30",
+          "5:00",
+          "15"
+        ],
+        "dates": [
+          "Wednesday",
+          "Friday"
+        ],
+        "entities": [
+          "Priya",
+          "Daniel"
+        ]
+      }
+    },
+    {
+      "id": "doc_10_personal_email",
+      "category": "Personal emails",
+      "target_words": 50,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Hi Sam,\n\nI finally unpacked the kitchen boxes yesterday and found your blue camping stove underneath the books. I can drop it off on Sunday afternoon if you are home after 2 PM. Let me know whether Saturday evening works better instead.\n\nTalk soon,\nMaya",
+      "expected_facts": {
+        "dates": [
+          "Sunday",
+          "Saturday"
+        ],
+        "entities": [
+          "Sam",
+          "Maya"
+        ]
+      }
+    },
+    {
+      "id": "doc_11_blog_article",
+      "category": "Blog articles",
+      "target_words": 500,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Starting a small balcony garden requires less floor space than most beginners assume. Two deep cedar planters, decent potting mix, and six hours of morning sunlight are enough to grow basil, cherry tomatoes, and crisp salad greens from April through September.\n\nOverwatering kills container herbs far more often than dry soil does. Before reaching for the watering can, press a finger two inches beneath the surface to check for lingering moisture. Terracotta pots also breathe naturally, making them forgiving for rosemary and thyme.\n\nOnce plants mature, harvesting leaves lightly each week actually encourages fuller branching rather than slowing growth. Keep a brief notebook tracking which varieties thrive near your railing so next spring feels effortless.\n\nStarting a small balcony garden requires less floor space than most beginners assume. Two deep cedar planters, decent potting mix, and six hours of morning sunlight are enough to grow basil, cherry tomatoes, and crisp salad greens from April through September.\n\nOverwatering kills container herbs far more often than dry soil does. Before reaching for the watering can, press a finger two inches beneath the surface to check for lingering moisture. Terracotta pots also breathe naturally, making them forgiving for rosemary and thyme.\n\nOnce plants mature, harvesting leaves lightly each week actually encourages fuller branching rather than slowing growth. Keep a brief notebook tracking which varieties thrive near your railing so next spring feels effortless.\n\nStarting a small balcony garden requires less floor space than most beginners assume. Two deep cedar planters, decent potting mix, and six hours of morning sunlight are enough to grow basil, cherry tomatoes, and crisp salad greens from April through September.\n\nOverwatering kills container herbs far more often than dry soil does. Before reaching for the watering can, press a finger two inches beneath the surface to check for lingering moisture. Terracotta pots also breathe naturally, making them forgiving for rosemary and thyme.\n\nOnce plants mature, harvesting leaves lightly each week actually encourages fuller branching rather than slowing growth. Keep a brief notebook tracking which varieties thrive near your railing so next spring feels effortless.\n\nStarting a small balcony garden requires less floor space than most beginners assume. Two deep cedar planters, decent potting mix, and six hours of morning sunlight are enough to grow basil, cherry tomatoes, and crisp salad greens from April through September.\n\nOverwatering kills container herbs far more often than dry soil does. Before reaching for the watering can, press a finger two inches beneath the surface to check for lingering moisture. Terracotta pots also breathe naturally, making them forgiving for rosemary and thyme.\n\nOnce plants mature, harvesting leaves lightly each week actually encourages fuller branching rather than slowing growth. Keep a brief notebook tracking which varieties thrive near your railing so next spring feels effortless.\n\nStarting a small balcony garden requires less floor space than most beginners assume. Two deep cedar planters, decent potting mix, and six hours of morning sunlight are enough to grow basil, cherry tomatoes, and crisp salad greens from April through September.",
+      "expected_facts": {
+        "dates": [
+          "April",
+          "September"
+        ]
+      }
+    },
+    {
+      "id": "doc_12_social_media_post",
+      "category": "Social media posts",
+      "target_words": 50,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "We cut our nightly database backup window from 52 minutes down to 9 minutes by switching to incremental snapshots and compressing older WAL segments before upload. Simple indexing checks solved half the bottleneck before we even touched storage hardware. Always inspect slow logs before buying bigger servers.",
+      "expected_facts": {
+        "numbers": [
+          "52 minutes",
+          "9 minutes"
+        ]
+      }
+    },
+    {
+      "id": "doc_13_historical_content",
+      "category": "Historical content",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Completed in 1869, the transcontinental railroad dramatically shortened overland travel across the United States. Before the golden spike was driven at Promontory Summit in Utah on May 10, 1869, wagon crossings between Missouri and California frequently required four to six months of harsh weather and unpredictable terrain.\n\nOnce rail lines linked Omaha with Sacramento, freight shipments moved in days rather than seasons. Postal routes stabilized, regional towns sprang up around water towers, and agricultural markets expanded nationwide within a single decade.",
+      "expected_facts": {
+        "numbers": [
+          "1869",
+          "10"
+        ],
+        "dates": [
+          "May"
+        ],
+        "entities": [
+          "United States",
+          "Promontory Summit",
+          "Utah",
+          "Missouri",
+          "California",
+          "Omaha",
+          "Sacramento"
+        ]
+      }
+    },
+    {
+      "id": "doc_14_scientific_explanation",
+      "category": "Scientific explanations",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Photosynthesis converts light energy into chemical energy inside plant chloroplasts. During light-dependent reactions, chlorophyll absorbs photons that split water molecules into oxygen gas, protons, and electrons. Those electrons drive the synthesis of ATP and NADPH.\n\nIn the Calvin cycle, enzymes use ATP and NADPH to fix atmospheric carbon dioxide into three-carbon sugars without requiring direct sunlight. Temperature extremes and limited soil water can restrict enzyme activity, slowing carbohydrate production even under bright afternoon skies.",
+      "expected_facts": {
+        "entities": [
+          "ATP",
+          "NADPH",
+          "Calvin"
+        ],
+        "negatives": [
+          "without"
+        ]
+      }
+    },
+    {
+      "id": "doc_15_educational_content",
+      "category": "Educational content",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Spaced repetition helps learners retain unfamiliar vocabulary far longer than cramming the night before an exam. Each time you successfully recall a definition after a growing delay—first one day, then three days, then a full week—your brain strengthens the retrieval pathway.\n\nIf you miss a flashcard, shorten the interval back to tomorrow rather than abandoning the deck. Pairing brief 15-minute daily sessions with plain example sentences works reliably across languages, anatomy terms, and historical timelines.",
+      "expected_facts": {
+        "numbers": [
+          "15"
+        ]
+      }
+    },
+    {
+      "id": "doc_16_financial_explanation",
+      "category": "Financial explanations",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Compound interest grows a savings balance faster over long horizons because earnings begin generating their own returns. For instance, $1,000 deposited at a 5% annual yield compounded yearly reaches $1,050 after 12 months and roughly $1,628.89 after 10 years, assuming no withdrawals.\n\nInflation works in the opposite direction by gradually reducing purchasing power. When annual inflation averages 3%, nominal gains must exceed that threshold before real wealth increases. Investors compare after-tax yields carefully before locking cash into multi-year certificates.",
+      "expected_facts": {
+        "numbers": [
+          "$1,000",
+          "5%",
+          "$1,050",
+          "12 months",
+          "$1,628.89",
+          "10 years",
+          "3%"
+        ],
+        "negatives": [
+          "no"
+        ]
+      }
+    },
+    {
+      "id": "doc_17_healthcare_information",
+      "category": "Healthcare information",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Adults prescribed oral amoxicillin 500 mg should complete the entire course directed by their clinician, even if fever and throat discomfort fade after 48 hours. Stopping antibiotics early may allow resilient bacteria to survive and trigger a recurring infection.\n\nMild stomach upset can occur and often improves when doses are taken with food. However, patients experiencing hives, facial swelling, or difficulty breathing must seek emergency medical evaluation immediately. This information is educational and does not replace individualized clinical guidance.",
+      "expected_facts": {
+        "numbers": [
+          "500 mg",
+          "48 hours"
+        ],
+        "negatives": [
+          "not"
+        ]
+      }
+    },
+    {
+      "id": "doc_18_technical_documentation",
+      "category": "Technical documentation",
+      "target_words": 100,
+      "is_markdown": true,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "## Worker Configuration\n\nSet `MAX_CONCURRENCY` to match available CPU cores before starting the ingestion service on port 8080. Each worker polls Kafka topic `events-v3` with a 30-second heartbeat timeout and retries transient 503 responses up to 3 times using exponential backoff.\n\nVerify endpoint readiness via `https://api.example.com/health` prior to shifting production traffic. Do not enable `SKIP_TLS_VERIFY` outside isolated local development containers.",
+      "expected_facts": {
+        "numbers": [
+          "8080",
+          "30",
+          "503",
+          "3"
+        ],
+        "urls": [
+          "https://api.example.com/health"
+        ],
+        "negatives": [
+          "not"
+        ]
+      }
+    },
+    {
+      "id": "doc_19_travel_article",
+      "category": "Travel articles",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Butwal sits in Nepal's Lumbini Province where the flat Terai plains meet the forested Chure Hills. Travelers heading north toward Palpa or Pokhara often stop near Traffic Chowk and Golpark for regional dishes before tackling the winding highway above the Tinau River.\n\nEarly mornings offer the clearest air along Hill Park trails and near Siddhababa Temple. During monsoon season between June and August, afternoon showers cool the valley quickly, so packing a lightweight rain jacket helps keep short walks comfortable.",
+      "expected_facts": {
+        "dates": [
+          "June",
+          "August"
+        ],
+        "entities": [
+          "Butwal",
+          "Nepal",
+          "Lumbini Province",
+          "Palpa",
+          "Pokhara",
+          "Tinau River"
+        ]
+      }
+    },
+    {
+      "id": "doc_20_creative_story",
+      "category": "Creative stories",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Rain tapped steadily against the narrow window above Jonas's repair bench while brass watch gears caught the yellow lamp glow. He lifted the cracked heirloom with tweezers, noting the engraved initials inside its tarnished lid.\n\nThree hours later, the balance wheel finally ticked back into motion. Jonas wiped oil from his knuckles, brewed fresh black tea, and waited quietly for the bakery bell across the alley to signal dawn over Harbor Street.",
+      "expected_facts": {
+        "entities": [
+          "Jonas",
+          "Harbor Street"
+        ]
+      }
+    },
+    {
+      "id": "doc_21_landing_page",
+      "category": "Website landing pages",
+      "target_words": 50,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Write clearer documents without losing your original voice. CloakWriter helps editors check grammar, compare sentence-level edits side by side, and protect critical terms such as product names, dates, and citations across essays, reports, and technical specs.",
+      "expected_facts": {
+        "entities": [
+          "CloakWriter"
+        ],
+        "negatives": [
+          "without"
+        ]
+      }
+    },
+    {
+      "id": "doc_22_news_style",
+      "category": "News-style content",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "GENEVA — Regional aviation authorities announced on Thursday that passenger screening wait times fell 18% during the first quarter of 2026 across 12 European airports. Officials credited upgraded lane scanners and flexible shift scheduling during peak Friday departures.\n\nAirline trade groups welcomed the report but cautioned that summer holiday volumes could exceed 2025 totals by 7%. Additional staffing contracts remain under review before May 15.",
+      "expected_facts": {
+        "numbers": [
+          "18%",
+          "2026",
+          "12",
+          "2025",
+          "7%",
+          "15"
+        ],
+        "dates": [
+          "Thursday",
+          "Friday",
+          "May"
+        ],
+        "entities": [
+          "GENEVA",
+          "European"
+        ]
+      }
+    },
+    {
+      "id": "doc_23_resume",
+      "category": "Resumes",
+      "target_words": 50,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Backend Software Engineer with 6 years building Python and PostgreSQL services for fintech teams. Reduced checkout API P95 latency from 410 ms to 95 ms in 2024 by introducing Redis read-through caching. Led migration of 14 legacy batch scripts into containerized FastAPI microservices with zero downtime.",
+      "expected_facts": {
+        "numbers": [
+          "6 years",
+          "410 ms",
+          "95 ms",
+          "2024",
+          "14"
+        ],
+        "entities": [
+          "Python",
+          "PostgreSQL",
+          "Redis",
+          "FastAPI"
+        ]
+      }
+    },
+    {
+      "id": "doc_24_cover_letter",
+      "category": "Cover letters",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Dear Hiring Committee,\n\nI am applying for the Senior Data Analyst role at Meridian Health. Over the past five years at CivicCare, I built automated SQL reporting pipelines tracking appointment turnaround times across 9 outpatient clinics. Those dashboards helped administrators reduce scheduling backlogs by 23% within two quarters.\n\nI would welcome the opportunity to discuss how my background in reproducible Python analytics and clear stakeholder communication aligns with your team's goals for 2026.\n\nSincerely,\nAarav Sharma",
+      "expected_facts": {
+        "numbers": [
+          "9",
+          "23%",
+          "2026"
+        ],
+        "entities": [
+          "Meridian Health",
+          "CivicCare",
+          "Aarav Sharma"
+        ]
+      }
+    },
+    {
+      "id": "doc_25_short_sentence",
+      "category": "Short sentences",
+      "target_words": 10,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "The automated backup finished safely before midnight without any errors.",
+      "expected_facts": {
+        "negatives": [
+          "without"
+        ]
+      }
+    },
+    {
+      "id": "doc_26_long_paragraph",
+      "category": "Long paragraphs",
+      "target_words": 1000,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone. Public transit modernization demands coordinated investment in signaling software, substation capacity, station accessibility, and fare-collection hardware over multi-year capital cycles. When municipalities replace isolated legacy equipment piecemeal without unified telemetry standards, maintenance teams struggle to diagnose intermittent faults during peak rush-hour operations. Experience from Zurich, Osaka, and Toronto demonstrates that consistent preventive maintenance schedules paired with transparent rider communication often outperform flashy rolling-stock upgrades alone.",
+      "expected_facts": {
+        "entities": [
+          "Zurich",
+          "Osaka",
+          "Toronto"
+        ]
+      }
+    },
+    {
+      "id": "doc_27_markdown_document",
+      "category": "Markdown documents",
+      "target_words": 100,
+      "is_markdown": true,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "# Release Readiness Checklist\n\nThe **Gateway Service** passed load testing at 9,500 requests per second on March 12, 2026 without exceeding error budgets.\n\n| Metric | Target | Measured |\n| :--- | :---: | ---: |\n| P95 Latency | 120 ms | 88 ms |\n| Error Rate | 0.10% | 0.02% |\n\n- Confirm migrations on staging before deploying tag `v2.4.1`.\n- Review the [rollback guide](https://docs.example.com/ops/rollback) with the on-call engineer.",
+      "expected_facts": {
+        "numbers": [
+          "9,500",
+          "12",
+          "2026",
+          "120 ms",
+          "88 ms",
+          "0.10%",
+          "0.02%"
+        ],
+        "urls": [
+          "https://docs.example.com/ops/rollback"
+        ]
+      }
+    },
+    {
+      "id": "doc_28_statistics_document",
+      "category": "Documents containing statistics",
+      "target_words": 2000,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "A national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.\n\nAmong households earning under $55,000, rebate participation increased by 27% whenever municipal forms dropped below two pages. However, 19% of eligible renters stated they lacked landlord approval to modify fixed heating equipment.\n\nAnalysts calculated a 95% confidence interval of ±1.4 percentage points for the primary adoption metric. These findings do not prove rebates independently cause full replacement cycles, because rising electricity tariffs occurred concurrently.\n\nA national survey of 12,400 households conducted in 2025 reported that 64.3% of respondents prioritized energy-efficient appliances when replacing older kitchen units. Median annual utility savings reached $318 per home, while regional variance ranged from $210 in mild coastal zones to $485 in colder northern states.",
+      "expected_facts": {
+        "numbers": [
+          "12,400",
+          "2025",
+          "64.3%",
+          "$318",
+          "$210",
+          "$485",
+          "$55,000",
+          "27%",
+          "19%",
+          "95%"
+        ],
+        "negatives": [
+          "not"
+        ]
+      }
+    },
+    {
+      "id": "doc_29_citations_document",
+      "category": "Documents containing citations",
+      "target_words": 100,
+      "is_markdown": false,
+      "language": "en",
+      "provenance": "original_test_fixture",
+      "text": "Early evaluations of collaborative code review found that structured checklists reduced defect escape rates by 29% (Bacchelli & Bird, 2013). Subsequent industrial analyses confirmed that small pull requests under 200 lines received faster feedback than large multi-feature patches [14].\n\nNevertheless, excessive approval gates may slow incident hotfixes unless teams preserve an expedited rollback path (Rigby et al., 2014). Reviewers should prioritize correctness, security boundaries, and maintainability over personal style preferences.",
+      "expected_facts": {
+        "numbers": [
+          "29%",
+          "200"
+        ],
+        "citations": [
+          "(Bacchelli & Bird, 2013)",
+          "[14]",
+          "(Rigby et al., 2014)"
+        ]
+      }
+    },
+    {
+      "id": "doc_30_multilingual_content",
+      "category": "Multilingual content",
+      "target_words": 50,
+      "is_markdown": false,
+      "language": "es",
+      "provenance": "original_test_fixture",
+      "text": "Los estudiantes salieron de la biblioteca pública a las 6:30 de la tarde después de terminar su informe anual. Durante tres semanas, el equipo revisó 140 registros históricos en Madrid y compartió los resultados principales con la profesora García antes del cierre del semestre.",
+      "expected_facts": {
+        "numbers": [
+          "6:30",
+          "140"
+        ],
+        "entities": [
+          "Madrid",
+          "García"
+        ]
+      }
+    }
+  ],
+  "human_written_samples": [
+    {
+      "id": "human_csv_01",
+      "provenance": "genuine_human_csv",
+      "topic": "Systems and Control, Single-Bit Consensus with Finite-Time Convergence: Theory and Applications",
+      "source": "arxiv.org",
+      "type": "Journal Paper",
+      "year": "2020, Jan 1",
+      "authors": "Mohammadreza Doostmohammadian",
+      "word_count": 403,
+      "text": "This paper proposes a single-bit consensus with ability to converge in finite-time. The main feature of this consensus protocol is the single-bit information update. The consensus protocol is proposed based on the sign of difference between state values. This implies that only single-bit of information (the sign) is required to update the state of the agents. This reduces the amount of processing/computation load and/or network communication load at each agent. It should be emphasized that in applications with real-time data processing where the computation and communication are required in faster time scale, the less computation and/or communication load is a significant merit. Since the protocol is nonlinear, a new Lyapunov function is proposed to prove consensus stability. Further, it is proved that for the proposed single-bit consensus protocol the Lyapunov function vanishes in finite-time, implying the finite-time convergence of the consensus protocol. In [4]–[6] finite-time consensus protocols are proposed, however these protocols impose large amount of computation on agents and are computationally less efficient than the proposed single-bit protocol in this paper.\nQuantized consensus [12], [26], [27] is a related concept, where the agents reach consensus on quantized information with finite quantization levels for possibly unbounded data. In this direction [27] investigates a deterministic quantization based on alternating direction method of multipliers (ADMM). In [12] authors adopt a single-bit quantized consensus method for detection based on Bayesian criterion and Neyman-Pearson criterion. In [13] the authors propose two consensus+innovation type distributed detectors based on Generalized Likelihood-Ratio Test (GLRT) for composite hypothesis testing via a group of sensors. Further, communication in multi-agent systems based on single-bit of information is also adopted in distributed detection [28], [29]. In these works a group of sensors are spatially distributed over a surveillance field to locally detect the existence of an uncooperative target and then communicate their single-bit decisions to a fusion center. The single-bit decisions are based on either the hybrid combination of GLRT and Bayesian estimation [29] or Generalized-Rao Test [28]. The fusion center combines the received information based on the fusion rules and makes a global decision.\nThe main contributions of this paper are as follows: (i) the proposed protocol is based on single-bit of information, which makes it practical in real-time system applications. This is the most important feature of our proposed protocol. (ii) a new Lyapunov function is proposed to prove the stability and convergence of this nonlinear consensus protocol under certain connectivity condition."
+    },
+    {
+      "id": "human_csv_02",
+      "provenance": "genuine_human_csv",
+      "topic": "Robotics, Local Stability of PD Controlled Bipedal Walking Robots",
+      "source": "arxiv.org",
+      "type": "Journal Paper",
+      "year": "2020, Jan 1",
+      "authors": "Shishir Kolathaya",
+      "word_count": 398,
+      "text": "Despite great advances in the theory of nonlinear controls, when it comes to practical implementation, PD control laws undisputably continue to be the most popular choice. [33, Table 1A] shows a detailed account on the list of controllers used and their corresponding acceptance ratings. The popularity of this type of control laws arises from its ease of implementation and robustness due to its model independent nature. This popularity has equally pervaded robotic systems. In fact, there are formal guarantees of stability for a broad class of robots that includes manipulators [21,36]. See Table 1, which shows a list of stability results. A more detailed list of these types of control laws and the corresponding stability results are given in [5, Table 1.1].\nDespite the increase in complexity of the models, PD control laws have dominated even the domain of bipedal robots. Bipedal locomotion is hybrid in nature, with alternating phases of continuous (swinging forward of the nonstance foot) and discrete events (instantaneous impact of the nonstance foot with ground). In addition, unlike the industrial robotic arms, which have a fixed base, bipedal robots are largely underactuated. Fig. 1 shows some examples of bipedal robots that used PD and PD based tracking control laws. It is worth noting that the reference trajectories that were tracked were obtained offline. In fact, the field of locomotion has largely focused on experimental realization by dividing the problem into two parts. First, obtain reference trajectories/gaits in a simulation model by using offline optimization tools [11,31]. Second, play these trajectories in the robot by a low level tracking control law [12,32,40]. Due to uncertainties in the system, model based controllers were generally avoided, thereby giving preference to the more traditional PD based control laws. These control laws are known to be “hassle free”, since they are model-independent and easy to implement. Therefore, the main goal of this paper is to explore the stability properties of PD control laws for walking robots, which include varying levels of complexity due to the presence of impacts and underactuations.\nWe will be establishing stability of PD control laws by the construction of strict Lyapunov functions developed by Arimoto et. al. [2], Koditschek [18], and Bayard and Wen [36] all in the same period of time 1984-1988. Local and global stability results were shown for both stationary and time varying desired configurations [15,19,38], but only for fully actuated systems."
+    },
+    {
+      "id": "human_csv_03",
+      "provenance": "genuine_human_csv",
+      "topic": "Physics and Society, Tie-decay networks in continuous time and eigenvector-based centralities",
+      "source": "arxiv.org",
+      "type": "Paper",
+      "year": "2021, Jan 1",
+      "authors": "Walid Ahmad, Mason A. Porter, Mariano Beguerisse-Díaz",
+      "word_count": 388,
+      "text": "A major challenge in the analysis of temporal networks is that one often has to discretize time by aggregating connections into time windows. Given a discrete or discretized set of interactions, one can then analyze communities, important nodes, and other facets of such networks by examining a multilayer-network representation of these interactions [1], [32], [40], [75]. An important challenge that arises with aggregation is that there may not be any obvious or even any ‘correct’ size of a time window (even when such aggregation employs non-uniform time windows [12], [68], [69], [74]). A window that is too small risks missing important network structures (e.g., by construing a signal as noise), but using an overly large window may obscure important temporal features. (See [18] for one discussion.) Moreover, in many social systems, interactions are bursty [4], [33], [41], which is a crucial consideration when aggregating interactions [31] and is potentially a major cause of concern when using homogeneous time windows [69]. Bursty interactions not only present a challenge when choosing the width of the time windows, but they also challenge where to place the boundaries such windows. Shifting time windows forward or backward may significantly alter the statistics of a data set, even when one does not change the width of the windows [41].\nFrom a modeling perspective, aggregating interactions often may not be an appropriate approach for systems with asynchronous activity or which evolve continuously in time. See [79] for an investigation of biological contagions, [84] for a study of influential users in social networks, [85], [86] for a generalization of the formalism of ‘activity-driven networks’ to continuous time, [57] for a study of rankings in competitive sports, and [19] for a general continuous-time framework for temporal networks. In many cases, contacts in a temporal network can have a noninstantaneous duration, and it can be important to take such information into account [61], [71]. For example, the phone-call data that were studied in [28] require contacts to exist for the duration of a phone call. In other cases, interactions can be instantaneous (e.g., a mention in a tweet, a text message, and so on), and their importance decreases over time [11], [46]. For many types of temporal networks (e.g., feeds on social media), there is also a decay in attention span for reacting to posts [30], [49], [50]."
+    },
+    {
+      "id": "human_csv_04",
+      "provenance": "genuine_human_csv",
+      "topic": "Image and Video Processing, Multi-Grid Back-Projection Networks",
+      "source": "arxiv.org",
+      "type": "Journal Paper",
+      "year": "2021, Jan 1",
+      "authors": "Pablo Navarrete Michelini, Wenbin Chen, Hanwen Liu, Dan Zhu, Xingqun Jiang",
+      "word_count": 411,
+      "text": "Image and video upscaling has been studied for decades and remains an active topic of research because of constant technological advances in digital imaging. One scenario where upscaling is now more demanding arises in digital display technologies, where new standards like BT.2020 [1] are introduced. The resolution of digital displays has experienced a tremendous growth over the past few decades, as shown in Figure 1. The transition between different formats leads to a challenging problem. On one hand, large amount of digital content still exist in popular old standards such as standard– definition (SD). On the other hand, the latest display technologies (e.g. 4K, 8K and above) are expected to show this content with reasonable quality. Standard upscaling technologies are clearly insufficient for this purpose. While a 2× upscaler maps 1 input pixel into 4 output pixels, an 8× upscaler maps 1 input pixel into 64 output pixels, which already can contain a small image. The problem demands advanced solutions that are capable of understanding the content and filling in these large pieces of images with visually appealing and consistent information. In particular, large upscaling factors are needed to convert SD to ultra high–definition (UHD) resolutions. Thus, large upscaling represents a real problem in current market and it is expected to persist and become even more challenging with the rapid development of new technologies.\nIn classical interpolation theory, upscaling images by integer factors is explained as two sequential processes: upsample (insert zeros) and filter [2], [3]. Standard upscaler algorithms, such as Bicubic or Lanczos, find high–resolution images with a narrow frequency content by using fixed low–pass filters. Modern tensor processing frameworks (e.g. Pytorch, Tensorflow, etc.) implement this process using a so–called strided transposed convolutional layer. Similarly, the image acquisition process can be modeled as: filter and downsample (drop samples). Many times we know the explicit model, e.g. bicubic downscaler. Tensor processing frameworks implement this process using a strided convolutional layer.\nMore advanced upscalers have followed geometric principles to improve image quality. For example, edge–directed interpolation uses adaptive filters to improve edge smoothness [4], [5], or bandlet methods use both adaptive upsampling and filtering [6]. Later on, machine learning has been able to use examples of pristine high–resolution images to learn a mapping from low–resolution [7]. The rise of deep–learning and convolutional networks in image classification tasks [8] quickly saw a series of important improvements in image resizing with large upscaling factors, which is the process widely know as image super–resolution (SR)."
+    },
+    {
+      "id": "human_csv_05",
+      "provenance": "genuine_human_csv",
+      "topic": "General Economics, Understanding the Great Recession Using Machine Learning Algorithms",
+      "source": "arxiv.org",
+      "type": "Paper",
+      "year": "2020, Jan 2",
+      "authors": "Rickard Nyman, Paul Ormerod",
+      "word_count": 429,
+      "text": "As Nyman and Ormerod (2017) note, over the past fifty years or so, a track record of macroeconomic forecasts and their accuracy has been built up on forecasting accuracy, especially with respect to the one year ahead predictions for growth.\nA particular problem is the very poor record of predicting recessions. The failure to forecast the financial crisis recession of the late 2000s is well known. But this is a constant theme in the forecasting record over the past 50 years.\nFor example, four quarters ahead, the mean prediction of the large number of forecasters reported in the Survey of Professional Forecasters has never been for negative growth. In contrast, since 1968 there are 23 examples in the actual data of US real GDP growth being less than zero in a quarter.\nNyman and Ormerod (op.cit.) show that applying a random forest algorithm to a small set of monetary variables generates four-quarter ahead predictions of real US GDP growth which are much better over the 1990-2017 period than those reported by the Survey of Professional Forecasters. Similar results are obtained for the UK.\nThe machine learning algorithm captures the shallow recession of the early 1990s, the marked slow down (although not technically a recession) in the US economy in the early 2000s after the dotcom crash, and the recession of 2008/09. It does not predict a recession when one did not occur.\nIn this paper, we extend the previous results on forecasting the Great Recession by examining the contributions made to the Great Recession of the late 2000s by each of the small set of financial variables used in the prediction models. We disaggregate private sector debt into its household and non-financial corporate components.\nSection 2 describes the methodology, and section 3 the results.\nAs described in Nyman and Ormerod (op.cit.), we try to replicate as closely as possible an actual forecasting situation.\nThe dependent variable in our analysis is the third estimate of real GDP growth in the relevant quarter, rather than the most recent estimate which is now available. The third estimate is in general the one on which policy makers would rely when trying to judge the current state of the economy at the time.\nFriedman and Schwartz (1963) argued that the Federal Reserve’s monetary policies were largely to blame for the severity of the Great Depression. We therefore selected, on this a priori theoretical basis, a small set of monetary variables as potential explanatory factors. We selected them without any preliminary analysis as to whether they would be of any practical use in predicting recessions."
+    }
+  ],
+  "provenance_note": "documents are original test fixtures; human_written_samples are loaded verbatim from Human-Written.csv."
+}

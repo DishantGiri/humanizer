@@ -170,6 +170,35 @@ def validate_paragraphs_and_document(
             if p_issue and idx not in flagged_paragraphs:
                 flagged_paragraphs.append(idx)
 
+    # Separate paraphrasing depth (wording/structure novelty) from factual preservation.
+    protected_tokens = {
+        tok.lower()
+        for ent in entity_report["preserved_entities"]
+        for tok in re.findall(r"[a-zA-Z0-9']+", ent)
+    }
+    def _mutable_content(t: str) -> set[str]:
+        return {
+            w for w in re.findall(r"[a-zA-Z']+", t.lower())
+            if w not in FUNCTION_WORDS and w not in protected_tokens and len(w) > 2
+        }
+
+    if not original.strip() or original.strip() == rewritten.strip():
+        paraphrasing_depth = 0.0
+    else:
+        orig_mut = _mutable_content(original)
+        rew_mut = _mutable_content(rewritten)
+        union_len = len(orig_mut | rew_mut)
+        vocab_novelty = 100.0 * (1.0 - (len(orig_mut & rew_mut) / union_len)) if union_len else (100.0 - fuzzy_ratio)
+        seq_novelty = max(0.0, 100.0 - fuzzy_ratio)
+        paraphrasing_depth = round(min(100.0, max(0.0, 0.55 * seq_novelty + 0.45 * vocab_novelty)), 1)
+
+    fact_integrity = 100.0 if fact_issue is None else 40.0
+    entity_rate = entity_report["entity_preservation_rate"]
+    if semantic_doc is not None:
+        factual_preservation = round(0.4 * fact_integrity + 0.4 * entity_rate + 0.2 * semantic_doc, 1)
+    else:
+        factual_preservation = round(0.5 * fact_integrity + 0.5 * entity_rate, 1)
+
     # Composite meaning preservation score
     if semantic_doc is not None:
         preservation_score = round(0.65 * semantic_doc + 0.35 * max(tfidf_sim, token_set), 1)
@@ -179,12 +208,14 @@ def validate_paragraphs_and_document(
     meaning_preserved = (
         fact_issue is None
         and (semantic_doc is None or semantic_doc >= min_semantic)
-        and (len(entity_report["missing_entities"]) == 0 or entity_report["entity_preservation_rate"] >= 70.0)
+        and (len(entity_report["missing_entities"]) == 0 or entity_rate >= 70.0)
     )
 
     return {
         "meaning_preserved": meaning_preserved,
         "meaning_preservation_score": preservation_score,
+        "paraphrasing_depth": paraphrasing_depth,
+        "factual_preservation": factual_preservation,
         "semantic_similarity": semantic_doc,
         "tfidf_similarity": tfidf_sim,
         "token_set_ratio": token_set,

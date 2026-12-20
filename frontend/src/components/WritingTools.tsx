@@ -117,6 +117,9 @@ export function QualityPanel({ result, check, loading }: {
   const report = result?.ai_check;
   const metrics = result?.similarity_metrics;
   const semanticSim = result?.analysis?.semantic_similarity ?? metrics?.semantic_similarity ?? null;
+  const paraphrasingDepth = result?.analysis?.paraphrasing_depth ?? metrics?.paraphrasing_depth ?? null;
+  const factualPreservation = result?.analysis?.factual_preservation ?? metrics?.factual_preservation ?? null;
+  const contentType = result?.analysis?.content_type ?? null;
   const changedSentences = result?.analysis?.changed_sentences;
   const preservedEntities = result?.analysis?.preserved_entities ?? [];
   const warnings = result?.analysis?.warnings ?? [];
@@ -159,6 +162,9 @@ export function QualityPanel({ result, check, loading }: {
         </table>
         {before && <div className="quality-line"><span>Word count change</span><strong>{delta > 0 ? '+' : ''}{delta}</strong></div>}
         {changedSentences != null && <div className="quality-line"><span>Changed sentences</span><strong>{changedSentences} / {stats.sentence_count}</strong></div>}
+        {contentType && <div className="quality-line"><span>Content type</span><strong>{contentType.replaceAll('_', ' ')}</strong></div>}
+        {paraphrasingDepth != null && <div className="quality-line"><span>Paraphrasing depth</span><strong>{paraphrasingDepth}%</strong></div>}
+        {factualPreservation != null && <div className="quality-line"><span>Factual preservation</span><strong>{factualPreservation}%</strong></div>}
         {metrics && <>
           <div className="quality-line"><span>Semantic similarity</span><strong>{semanticSim == null ? 'Unavailable' : semanticSim + '%'}</strong></div>
           {metrics.word_overlap != null && <div className="quality-line"><span>Word overlap</span><strong>{metrics.word_overlap}%</strong></div>}

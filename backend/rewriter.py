@@ -32,6 +32,7 @@ from config import (
 )
 from prompts import build_rewrite_prompt, build_grammar_prompt, build_sentence_alternatives_prompt
 from prompts.cloakwriter_prompts import get_recommended_temperature
+from prompts.cloakwriter_v5 import build_editorial_review_messages
 from humanizer import extract_final_output
 from writing import WritingSettings
 
@@ -289,7 +290,7 @@ class TextRewriter:
         temperature: float = 1.15,
         frequency_penalty: Optional[float] = None,
         presence_penalty: Optional[float] = None,
-        top_p: float = 0.95,
+        top_p: float = 1.0,
     ) -> str:
         """
         Make a multi-turn chat completion call to Groq API using key rotation.
@@ -312,6 +313,12 @@ class TextRewriter:
         est_input_tokens = int(total_prompt_chars / 3.5)
         # Leave a safe buffer: total requested (input + completion) <= 7200
         safe_completion_budget = max(400, 7200 - est_input_tokens)
+        est_user_tokens = int(len(messages[-1].get("content", "")) / 3.5) if messages else 0
+        if est_user_tokens > safe_completion_budget:
+            logger.warning(
+                "Groq completion budget tight (est_input=%d, est_user=%d, budget=%d, model=%s); consider chunking.",
+                est_input_tokens, est_user_tokens, safe_completion_budget, target_model,
+            )
 
         if target_model in _REASONING_MODELS:
             max_tok = min(safe_completion_budget, 4500)
@@ -589,6 +596,38 @@ class TextRewriter:
             pass
         lines = [ln.lstrip("-*0123456789. ").strip() for ln in cleaned.splitlines() if ln.strip()]
         return [ln for ln in lines if ln][:count] or [cleaned]
+
+    def editorial_review(
+        self,
+        original_text: str,
+        rewritten_text: str,
+        mode: RewriteMode = RewriteMode.NATURAL,
+        level: RewriteLevel = RewriteLevel.ULTRA,
+        protected_keywords: Optional[list[str]] = None,
+    ) -> str:
+        """Run a dedicated V5 second-pass editorial review for Advanced/Ultra rewrites."""
+        level_map = {1: "light", 2: "balanced", 3: "advanced", 4: "ultra"}
+        mode_str = mode.value if hasattr(mode, "value") else str(mode)
+        level_str = level_map.get(int(level), "ultra")
+        # Map non-primary mode aliases onto V5 writing modes cleanly
+        if mode_str not in ("standard", "fluency", "natural", "professional", "academic", "creative"):
+            mode_str = "natural"
+        messages = build_editorial_review_messages(
+            original_text=original_text,
+            rewritten_text=rewritten_text,
+            mode=mode_str,
+            level=level_str,
+            protected_keywords=protected_keywords,
+        )
+        return extract_final_output(
+            self._call_llm(
+                messages[0]["content"],
+                messages[1]["content"],
+                temperature=0.3,
+                frequency_penalty=0.0,
+                presence_penalty=0.0,
+            )
+        )
 
     def grammar_polish(self, text: str) -> str:
         """

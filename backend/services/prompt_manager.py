@@ -18,6 +18,13 @@ from prompts.cloakwriter_prompts import (
     SHORT_ESSAY as _CW_SHORT_ESSAY,
     SOCIAL as _CW_SOCIAL,
 )
+from prompts.cloakwriter_v5 import (
+    CLOAKWRITER_MASTER_PROMPT as _V5_MASTER_PROMPT,
+    EDITING_LEVELS as _V5_EDITING_LEVELS,
+    EDITORIAL_REVIEW_PROMPT as _V5_EDITORIAL_REVIEW,
+    WRITING_MODES as _V5_WRITING_MODES,
+    detect_content_type,
+)
 from rewrite_quality import protected_facts
 from writing import GENERIC, WritingSettings, style_profile
 
@@ -123,6 +130,19 @@ def build_rewrite_prompt(
             "over inflated diction. Keep protected keywords exactly as written, including capitalization and frequency.\n\n"
             f"Level — {RewriteLevel(level).name.lower()}\n{_LEVEL_INSTRUCTIONS[level_val]}"
         )
+    elif mode_val == "paraphrase" or level_val >= RewriteLevel.ULTRA:
+        v5_mode = _V5_WRITING_MODES.get(mode_val, _V5_WRITING_MODES["natural"])
+        v5_level = _V5_EDITING_LEVELS.get(
+            {1: "light", 2: "balanced", 3: "advanced", 4: "ultra"}[level_val],
+            _V5_EDITING_LEVELS["ultra"],
+        )
+        system = (
+            f"{_V5_MASTER_PROMPT}\n\n"
+            "Preserve uncertainty and prefer everyday words where precision allows. "
+            "Keep protected keywords exactly as written, including capitalization and frequency.\n\n"
+            f"Mode — {mode_val}\n{v5_mode}\n\n"
+            f"Level — {RewriteLevel(level).name.lower()}\n{v5_level}"
+        )
     else:
         voice = _MODE_INSTRUCTIONS.get(mode_val, _MODE_INSTRUCTIONS["standard"])
         system = f"{_BASE_SYSTEM}\n{voice}\n{_LEVEL_INSTRUCTIONS[level_val]}"
@@ -147,6 +167,7 @@ def build_rewrite_prompt(
         mode=mode_val,
         intensity=RewriteLevel(level).name.lower(),
         output_format=settings.output_format,
+        content_type=detect_content_type(text, is_markdown=preserve_markdown),
         detected_language=settings._language,
         source_style=style_profile(text),
     )
@@ -177,7 +198,10 @@ def build_naturalness_polish_prompt(
 ) -> tuple[str, str]:
     system, source = build_rewrite_prompt(original, mode, level, preserve_markdown, settings)
     level_val = int(RewriteLevel(level))
-    system += "\n\n" + _CW_REVIEW
+    if level_val >= RewriteLevel.HEAVY:
+        system += "\n\n" + _V5_EDITORIAL_REVIEW + "\n\n" + _CW_REVIEW
+    else:
+        system += "\n\n" + _CW_REVIEW
     if level_val >= RewriteLevel.ULTRA:
         system += (
             "\nFix only sections with factual/entity omissions, broken grammar, or passages that remained too "

@@ -12,6 +12,7 @@ from ai_checker import AICheckEngine
 from analyzer import analyze
 from config import RewriteLevel, RewriteMode
 from plain_language import sentences as split_sentences
+from prompts.cloakwriter_v5 import detect_content_type
 from services.linguistic_analyzer import analyze_linguistics
 from services.semantic_validator import validate_paragraphs_and_document
 
@@ -173,6 +174,9 @@ def build_quality_analysis(
             "linguistics": after_ling,
         },
         "semantic_similarity": validation["semantic_similarity"],
+        "paraphrasing_depth": validation["paraphrasing_depth"],
+        "factual_preservation": validation["factual_preservation"],
+        "content_type": detect_content_type(original_text, is_markdown=is_markdown),
         "meaning_preservation_score": validation["meaning_preservation_score"],
         "meaning_preserved": validation["meaning_preserved"],
         "changed_sentences": sent_diff["changed_sentences"],
@@ -188,6 +192,8 @@ def build_quality_analysis(
             "tfidf_similarity": validation["tfidf_similarity"],
             "word_overlap": round(0.6 * validation["token_set_ratio"] + 0.4 * validation["tfidf_similarity"], 1),
             "semantic_similarity": validation["semantic_similarity"],
+            "paraphrasing_depth": validation["paraphrasing_depth"],
+            "factual_preservation": validation["factual_preservation"],
             "meaning_preservation_score": validation["meaning_preservation_score"],
             "is_duplicate": bool(original_text.strip() and original_text.strip() == rewritten_text.strip()),
         },

@@ -1,0 +1,80 @@
+[
+  {
+    "name": "AI_Sample_1_Mathematics",
+    "mode": "natural",
+    "level": "ultra",
+    "short_essay": false,
+    "elapsed_ms": 2134,
+    "fallback_reason": "none",
+    "notes": [],
+    "before_ai_score": "8/27 (Mixed / Uncertain)",
+    "after_ai_score": "9/27 (Mixed / Uncertain)",
+    "words_before": 340,
+    "words_after": 330,
+    "paraphrasing_depth": 38.9,
+    "factual_preservation": 100.0,
+    "readability_before": 33.5,
+    "readability_after": 22.8,
+    "warnings": [],
+    "token_usage": {
+      "prompt_tokens": 2397,
+      "completion_tokens": 889,
+      "total_tokens": 3286,
+      "llm_calls": 1
+    },
+    "original_text": "Calculus is a branch of mathematics that focuses on change and accumulation. It is divided into two main areas: differentiation and integration. Differentiation is concerned with the rate at which things change, while integration deals with the accumulation of quantities over time or space. These concepts are fundamental in understanding various real-world phenomena.  \n\nDifferentiation helps in analyzing how one quantity changes in response to another. For example, in physics, it is used to determine the speed of a moving object by examining how its position changes over time. In business, companies rely on it to study how profits vary with changes in production or pricing strategies. Medicine also benefits from differentiation, particularly in understanding the spread of diseases by analyzing infection rates over time.  \n\nIntegration, on the other hand, focuses on summing up small parts to determine the whole. It is widely used in physics to compute distances traveled when speed varies over time. Engineers apply it when designing structures, ensuring that materials are distributed in a way that supports weight effectively. In economics, integration helps estimate total revenue over a period by adding up earnings from different time intervals. Environmental science uses it to measure the total amount of pollutants released into the air or water over a given period.  \n\nBoth differentiation and integration are deeply connected. Differentiation breaks things down into smaller changes, while integration pieces them together to form a complete picture. These principles are essential in fields like artificial intelligence, where algorithms adjust based on changing inputs, and in medicine, where doctors analyze how medications interact with the body over time. Even in everyday life, such as adjusting the speed of a car smoothly or planning expenses over months, these concepts come into play.  \n\nCalculus is not just an abstract mathematical tool but a way to understand and predict the world around us. From designing safer roads to optimizing energy consumption, it provides valuable insights across countless disciplines. Its ability to explain patterns of change and accumulation makes it indispensable in science, engineering, economics, and beyond.",
+    "rewritten_text": "Calculus is a branch of mathematics that deals with change and accumulation. It comprises two principal components: differentiation and integration. Differentiation examines the rate at which quantities vary, whereas integration assesses the total accumulation of quantities over time or space. Mastery of these ideas is essential for interpreting many phenomena observed in the natural and social worlds.  \n\nDifferentiation helps in analyzing how one quantity changes in response to another. In physics, it enables the determination of an object’s speed by observing how its position evolves over time. In business, firms employ it to study how profits respond to adjustments in production levels or pricing strategies. In medicine, differentiation aids the investigation of disease spread by tracking infection rates as they change over time.  \n\nIntegration, on the other hand, focuses on summing small parts to obtain the whole. Physicists use it to calculate distances traveled when speed is not constant. Engineers rely on integration when designing structures, ensuring that material distribution supports loads efficiently. Economists apply it to estimate total revenue across a period by adding earnings from successive intervals. Environmental scientists use integration to quantify the total amount of pollutants released into air or water over a specified duration.  \n\nBoth differentiation and integration are deeply connected. Differentiation breaks a process into infinitesimal changes, while integration recombines those changes to produce a complete picture. These complementary principles underpin fields such as artificial intelligence, where algorithms modify themselves in response to shifting inputs, and medicine, where clinicians assess how drugs interact with the body over time. Even everyday activities—adjusting a car’s speed smoothly or planning household expenses month by month—draw on these concepts.  \n\nCalculus is not merely an abstract mathematical construct; it offers a framework for understanding and forecasting the world around us. From designing safer roadways to optimizing energy usage, calculus yields insights that drive progress across science, engineering, economics, and many other disciplines. Its capacity to describe patterns of change and accumulation makes it an indispensable tool in modern inquiry."
+  },
+  {
+    "name": "AI_Sample_2_Biology",
+    "mode": "academic",
+    "level": "heavy",
+    "short_essay": false,
+    "elapsed_ms": 3348,
+    "fallback_reason": "none",
+    "notes": [],
+    "before_ai_score": "9/27 (Mixed / Uncertain)",
+    "after_ai_score": "9/27 (Mixed / Uncertain)",
+    "words_before": 402,
+    "words_after": 402,
+    "paraphrasing_depth": 0.0,
+    "factual_preservation": 100.0,
+    "readability_before": 27.0,
+    "readability_after": 27.0,
+    "warnings": [],
+    "token_usage": {
+      "prompt_tokens": 4765,
+      "completion_tokens": 1478,
+      "total_tokens": 6243,
+      "llm_calls": 2
+    },
+    "original_text": "Cellular respiration is a fundamental biological process that allows living organisms to convert the energy stored in food into a usable form. This process occurs in both plants and animals, providing the energy required for essential life functions such as movement, growth, and repair. The process primarily takes place in the mitochondria of eukaryotic cells, which are often referred to as the powerhouses of the cell due to their role in energy production. \n\nThe process begins when organic molecules, such as glucose, enter the cell and undergo a series of controlled biochemical reactions. Initially, glucose is broken down in the cytoplasm in a sequence of reactions that do not require oxygen. This early stage results in the production of smaller molecules and a limited amount of energy. These smaller molecules are then transported into the mitochondria, where they undergo further breakdown in the presence of oxygen. During this stage, energy-rich molecules are generated, which store and transport energy within the cell.\n\nAs the process continues, electrons are transferred through a specialized system within the mitochondria. This system facilitates the gradual release of stored energy, preventing it from being lost as heat and ensuring it is efficiently captured. The final step of cellular respiration involves the combination of these electrons with oxygen, leading to the production of water and additional energy. The oxygen required for this process is obtained through breathing in animals and through gas exchange in plants.\n\nThe energy produced during cellular respiration is used for various cellular activities. It powers the synthesis of important biological molecules, supports active transport of substances across cell membranes, and enables movement in specialized cells such as muscle fibers. Without this process, cells would be unable to maintain their functions, ultimately leading to the failure of entire organisms.\n\nCellular respiration is highly efficient, but it can also occur in conditions where oxygen is limited or absent. In such cases, alternative pathways allow organisms to generate energy, though at a much lower efficiency. This adaptation enables certain organisms to survive in extreme environments, while in humans, it supports temporary energy production during intense physical activity.\n\nOverall, cellular respiration is a crucial process that sustains life by ensuring a continuous supply of energy. By carefully regulating the breakdown of food molecules and capturing energy in a usable form, living organisms maintain their complex structures and functions, allowing them to grow, respond to their environment, and reproduce effectively.",
+    "rewritten_text": "Cellular respiration is a fundamental biological process that allows living organisms to convert the energy stored in food into a usable form. This process occurs in both plants and animals, providing the energy required for essential life functions such as movement, growth, and repair. The process primarily takes place in the mitochondria of eukaryotic cells, which are often referred to as the powerhouses of the cell due to their role in energy production. \n\nThe process begins when organic molecules, such as glucose, enter the cell and undergo a series of controlled biochemical reactions. Initially, glucose is broken down in the cytoplasm in a sequence of reactions that do not require oxygen. This early stage results in the production of smaller molecules and a limited amount of energy. These smaller molecules are then transported into the mitochondria, where they undergo further breakdown in the presence of oxygen. During this stage, energy‑rich molecules are generated, which store and transport energy within the cell.\n\nAs the process continues, electrons are transferred through a specialized system within the mitochondria. This system facilitates the gradual release of stored energy, preventing it from being lost as heat and ensuring it is efficiently captured. The final step of cellular respiration involves the combination of these electrons with oxygen, leading to the production of water and additional energy. The oxygen required for this process is obtained through breathing in animals and through gas exchange in plants.\n\nThe energy produced during cellular respiration is used for various cellular activities. It powers the synthesis of important biological molecules, supports active transport of substances across cell membranes, and enables movement in specialized cells such as muscle fibers. Without this process, cells would be unable to maintain their functions, ultimately leading to the failure of entire organisms.\n\nCellular respiration is highly efficient, but it can also occur in conditions where oxygen is limited or absent. In such cases, alternative pathways allow organisms to generate energy, though at a much lower efficiency. This adaptation enables certain organisms to survive in extreme environments, while in humans, it supports temporary energy production during intense physical activity.\n\nOverall, cellular respiration is a crucial process that sustains life by ensuring a continuous supply of energy. By carefully regulating the breakdown of food molecules and capturing energy in a usable form, living organisms maintain their complex structures and functions, allowing them to grow, respond to their environment, and reproduce effectively."
+  },
+  {
+    "name": "Butwal_Short_Essay",
+    "mode": "natural",
+    "level": "ultra",
+    "short_essay": true,
+    "elapsed_ms": 3087,
+    "fallback_reason": "unchanged_original",
+    "notes": [],
+    "before_ai_score": "7/27 (Human)",
+    "after_ai_score": "7/27 (Human)",
+    "words_before": 126,
+    "words_after": 126,
+    "paraphrasing_depth": 0.0,
+    "factual_preservation": 100.0,
+    "readability_before": 42.0,
+    "readability_after": 42.0,
+    "warnings": [],
+    "token_usage": {
+      "prompt_tokens": 5429,
+      "completion_tokens": 486,
+      "total_tokens": 5915,
+      "llm_calls": 2
+    },
+    "original_text": "Butwal is a lovely and growing city in Nepal's Lumbini Province's Rupandehi District. It serves as a doorway between the Terai and the hilly areas and is located close to the base of the Chure Hills. The city serves as a center for industry, trade, education, and transportation. People travel to Butwal from all over Nepal in search of employment, education, and business possibilities. They can find schools, colleges, hospitals, shopping malls, hotels, and markets. Particularly well-known locations include Golpark, Amarpath, and Traffic Chowk. Butwal attracts tourists with its natural beauty. The Tinau River flows through the city, which is surrounded by verdant hills, rivers, and scenery. Families frequently congregate along the riverbanks and at other locations including Manimukunda Sen Park, Siddhababa Temple, and Hill Park.",
+    "rewritten_text": "Butwal is a lovely and growing city in Nepal's Lumbini Province's Rupandehi District. It serves as a doorway between the Terai and the hilly areas and is located close to the base of the Chure Hills. The city serves as a center for industry, trade, education, and transportation. People travel to Butwal from all over Nepal in search of employment, education, and business possibilities. They can find schools, colleges, hospitals, shopping malls, hotels, and markets. Particularly well-known locations include Golpark, Amarpath, and Traffic Chowk. Butwal attracts tourists with its natural beauty. The Tinau River flows through the city, which is surrounded by verdant hills, rivers, and scenery. Families frequently congregate along the riverbanks and at other locations including Manimukunda Sen Park, Siddhababa Temple, and Hill Park."
+  }
+]

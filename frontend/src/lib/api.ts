@@ -189,6 +189,9 @@ export interface AnalysisEnvelope {
   before: TextStats;
   after: TextStats;
   semantic_similarity: number | null;
+  paraphrasing_depth?: number | null;
+  factual_preservation?: number | null;
+  content_type?: string | null;
   changed_sentences: number | null;
   preserved_entities: string[];
   warnings: string[];
@@ -218,6 +221,8 @@ export interface RewriteResponse {
     token_set_ratio?: number;
     tfidf_similarity?: number;
     semantic_similarity?: number | null;
+    paraphrasing_depth?: number | null;
+    factual_preservation?: number | null;
     word_overlap?: number;
     meaning_preservation_score?: number;
     is_duplicate?: boolean;

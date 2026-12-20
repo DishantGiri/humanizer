@@ -18,7 +18,7 @@ export default function TextInput({
   placeholder = 'Paste or type your text here...',
   readOnly = false,
   isOutput = false,
-  maxLength = 10000,
+  maxLength = 40000,
   onPaste,
 }: TextInputProps) {
   return (

@@ -220,6 +220,7 @@ class SevenStageHumanizeEngine:
             steps.append({"step": len(steps) + 1, "engine": stage_label, "output": output, "length": len(output)})
             return " ".join(dict.fromkeys(issues))
 
+        fallback_reason = "none"
         # Stage 4: Mode & intensity rewriting
         check_not_cancelled(job_id)
         _emit(on_progress, 4, f"Rewriting in {mode.value} mode ({level.name.lower()} intensity)")
@@ -231,6 +232,7 @@ class SevenStageHumanizeEngine:
                 options["structured_ideas"] = structured_ideas
             raw = self.rewriter.rewrite(text, mode, level, preserve_markdown=preserve_markdown, **options)
         except Exception as error:
+            fallback_reason = "model_unavailable"
             logger.info("Using local plain-language edit (%s).", type(error).__name__)
             for i, source in enumerate(originals):
                 parts[2 * i] = local_edit(source)
@@ -275,7 +277,7 @@ class SevenStageHumanizeEngine:
                 _emit(on_progress, 7, "Repairing sections with identified issues")
                 for idx, orig_para in enumerate(originals):
                     draft_para = parts[2 * idx]
-                    para_issue = candidate_issue(orig_para, draft_para, allow_reorder=allow_reorder)
+                    para_issue = candidate_issue(orig_para, draft_para, allow_reorder=allow_reorder, format_override=format_override)
                     if para_issue or (idx not in model_edits and draft_para == orig_para and level_val >= RewriteLevel.HEAVY):
                         try:
                             sys_p, usr_p = build_targeted_section_prompt(
@@ -289,7 +291,7 @@ class SevenStageHumanizeEngine:
                             if (
                                 fixed_para
                                 and fixed_para != orig_para
-                                and not candidate_issue(orig_para, fixed_para, allow_reorder=allow_reorder)
+                                and not candidate_issue(orig_para, fixed_para, allow_reorder=allow_reorder, format_override=format_override)
                                 and not settings.changed_keyword(orig_para, fixed_para)
                             ):
                                 parts[2 * idx] = fixed_para
@@ -301,8 +303,12 @@ class SevenStageHumanizeEngine:
                 # If model edits weren't accepted yet, fall back to local edit if safer
                 for i, source in enumerate(originals):
                     parts[2 * i] = local_edit(source)
-                if notes is not None and "".join(parts).split() != text.split():
-                    notes.append("The model draft offered no safe improvement over the local edit. The local edit was kept.")
+                if "".join(parts).split() != text.split():
+                    fallback_reason = "no_safe_model_improvement"
+                    if notes is not None:
+                        notes.append("The model draft offered no safe improvement over the local edit. The local edit was kept.")
+                else:
+                    fallback_reason = "unchanged_original"
 
         result = "".join(parts)
         report = AICheckEngine.analyze(result).to_dict() if apply_detection_feedback else None
@@ -316,6 +322,7 @@ class SevenStageHumanizeEngine:
             "ai_report": report,
             "validation": validation,
             "token_usage": get_token_usage(),
+            "fallback_reason": fallback_reason,
         }
 
     def process(
@@ -380,4 +387,28 @@ class SevenStageHumanizeEngine:
 
         if level != RewriteLevel.LIGHT and mode != RewriteMode.PERSONAL and not (settings and settings.keywords):
             text = _readable_paragraphs(text)
+
+        # Chunk long plain documents (>700 words) by paragraph boundaries to stay safely
+        # within provider TPM limits (e.g., Groq 8,000 TPM with Academic/V5 prompts).
+        total_words = len(text.split())
+        if total_words > 700:
+            paras = [p.strip() for p in _BREAK.split(text.strip())[::2] if p.strip()]
+            if len(paras) > 1:
+                batches: list[str] = []
+                current_batch: list[str] = []
+                current_count = 0
+                for para in paras:
+                    pw = len(para.split())
+                    if current_batch and current_count + pw > 600:
+                        batches.append("\n\n".join(current_batch))
+                        current_batch = [para]
+                        current_count = pw
+                    else:
+                        current_batch.append(para)
+                        current_count += pw
+                if current_batch:
+                    batches.append("\n\n".join(current_batch))
+                if len(batches) > 1:
+                    return "\n\n".join(rewrite_block(b) for b in batches)
+
         return rewrite_block(text)
