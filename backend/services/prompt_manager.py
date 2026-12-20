@@ -143,6 +143,25 @@ def build_rewrite_prompt(
             f"Mode — {mode_val}\n{v5_mode}\n\n"
             f"Level — {RewriteLevel(level).name.lower()}\n{v5_level}"
         )
+        if mode_val in ("standard", "fluency", "natural"):
+            system += (
+                "\n\nPlain, direct wording guide (match or improve the source's readability):\n"
+                "- Prefer everyday words and simple verbs over textbook upgrades.\n"
+                "  Examples: 'has two main parts' (not 'comprises two primary branches'), "
+                "'adds up' (not 'aggregates'), 'measure' (not 'quantify'), 'tiny pieces' (not 'infinitesimal'), "
+                "'shows' (not 'yields insights'), 'useful' or 'key' (not 'indispensable').\n"
+                "- Do NOT open sentences with stiff transitions like 'Thus,', 'By contrast,', 'Furthermore,', or 'Moreover,'.\n"
+                "- Break repeated parallel templates (for example, do not start three sentences in a row with 'In physics... In business... In medicine...').\n"
+                "- Mix shorter direct sentences with medium ones. Avoid heavy em-dash and semicolon stacking.\n"
+                "- Avoid stock AI clichés: 'vibrant', 'nestled', 'key conduit', 'vital gateway', 'tapestry', 'bustling', 'pivotal', 'underscore', 'modern inquiry', 'abstract construct'."
+            )
+        elif mode_val == "creative":
+            system += (
+                "\n\nExpressive but grounded guide:\n"
+                "- Keep wording fresh and readable without drifting into travel-brochure clichés "
+                "('vibrant', 'nestled', 'key conduit', 'anchor the urban landscape', 'tapestry', 'bustling', 'boasts', 'threads through').\n"
+                "- Vary sentence openings and lengths naturally; preserve all facts accurately."
+            )
     else:
         voice = _MODE_INSTRUCTIONS.get(mode_val, _MODE_INSTRUCTIONS["standard"])
         system = f"{_BASE_SYSTEM}\n{voice}\n{_LEVEL_INSTRUCTIONS[level_val]}"
