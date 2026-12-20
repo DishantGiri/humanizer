@@ -799,7 +799,7 @@ export default function DashboardPage() {
     setRetryingHumanize(true);
     setDetectorStatusMsg(null);
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+      const token = typeof window !== 'undefined' ? localStorage.getItem('humanizer_token') : null;
       const retryRes = await retryHumanizeUntilPass(
         {
           original_text: result.original_text ?? inputText,

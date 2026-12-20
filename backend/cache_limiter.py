@@ -13,6 +13,8 @@ from typing import Optional, Any, Dict
 logger = logging.getLogger(__name__)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+# Realtime humanization by default: do not store or serve cached rewrites unless explicitly opted in.
+REWRITE_CACHE_ENABLED = os.getenv("REWRITE_CACHE_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
 
 _redis_client = None
 _in_memory_cache: Dict[str, Dict[str, Any]] = {}
@@ -38,7 +40,10 @@ def get_redis_client():
 def get_cached_rewrite(input_text: str, mode: str, level: int) -> Optional[str]:
     """
     Check if a rewrite for (input_text, mode, level) exists in cache.
+    Always returns None when REWRITE_CACHE_ENABLED is false (realtime mode).
     """
+    if not REWRITE_CACHE_ENABLED:
+        return None
     key_src = f"{input_text.strip()}:{mode}:{level}"
     key = "rewrite:" + hashlib.sha256(key_src.encode('utf-8')).hexdigest()
 
@@ -66,7 +71,10 @@ def get_cached_rewrite(input_text: str, mode: str, level: int) -> Optional[str]:
 def set_cached_rewrite(input_text: str, mode: str, level: int, rewritten_text: str, ttl_seconds: int = 86400) -> None:
     """
     Store rewrite result in cache (TTL 24 hours).
+    No-op when REWRITE_CACHE_ENABLED is false (realtime mode).
     """
+    if not REWRITE_CACHE_ENABLED:
+        return
     if not rewritten_text or not rewritten_text.strip():
         return
 

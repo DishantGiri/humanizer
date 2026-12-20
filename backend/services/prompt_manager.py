@@ -159,8 +159,11 @@ def build_rewrite_prompt(
                 "'shows' (not 'yields insights'), 'useful' or 'key' (not 'indispensable').\n"
                 "- Do NOT open sentences with stiff transitions like 'Thus,', 'By contrast,', 'Furthermore,', or 'Moreover,'.\n"
                 "- Break repeated parallel templates (for example, do not start three sentences in a row with 'In physics... In business... In medicine...').\n"
-                "- Mix shorter direct sentences with medium ones. Avoid heavy em-dash and semicolon stacking.\n"
-                "- Avoid stock AI clichés: 'vibrant', 'nestled', 'key conduit', 'vital gateway', 'tapestry', 'bustling', 'pivotal', 'underscore', 'modern inquiry', 'abstract construct'."
+                "- Break repeated parallel templates (for example, do not start three sentences in a row with 'In physics... In business... In medicine...').\n"
+                "- Mix very short sentences (6–9 words) with medium ones (14–22 words) so sentence rhythm feels varied.\n"
+                "- Do NOT use em-dashes (—) or tack ', offering...', ', giving...', ', making...', or ', creating...' participial tails onto the end of sentences.\n"
+                "- Use straight apostrophes (') and keep proper nouns (place names, people, highways, parks) intact in each paragraph.\n"
+                "- Avoid stock AI clichés: 'vibrant', 'nestled', 'stands as', 'legacy', 'key conduit', 'vital gateway', 'tapestry', 'bustling', 'pivotal', 'underscore', 'modern inquiry', 'abstract construct'."
             )
         elif mode_val == "creative":
             system += (

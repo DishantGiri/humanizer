@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -49,6 +49,7 @@ from services.document_processor import (
     update_job,
 )
 from services.detector_checker import run_detector_checks
+from services.dictionary_service import dictionary_capabilities, lookup_word
 from services.humanizer_engine import HybridHumanizerEngine
 from services.model_manager import get_model_manager
 from services.quality_analyzer import build_quality_analysis
@@ -584,22 +585,26 @@ async def run_ai_check(request: AICheckRequest):
 
 
 @router.post("/detector-check")
-def detector_check(request: DetectorCheckRequest):
+def detector_check(request: DetectorCheckRequest, response: Response):
     """Run honest internal forensic check plus any officially configured external detector APIs."""
     if not request.text.strip():
         raise HTTPException(422, "Enter some text to check.")
+    response.headers["Cache-Control"] = "no-store"
     return run_detector_checks(request.text, include_external=request.include_external)
 
 
 @router.post("/detector-retry")
 def detector_retry(
     request: DetectorRetryRequest,
-    user: Optional[UserResponse] = Depends(get_optional_user_from_token),
+    response: Response,
+    authorization: Optional[str] = Header(None),
 ):
     """
     Check current output; if any executed check does not pass, run up to max_attempts
     additional factual-safe humanization passes and keep the lowest AI-signal candidate.
     """
+    response.headers["Cache-Control"] = "no-store"
+    user = get_optional_user_from_token(authorization)
     user_id_str = user.id if user else "anonymous"
     if is_rate_limited(f"detretry:{user_id_str}", limit=12, window_seconds=60):
         raise HTTPException(429, "Rate limit exceeded for retry checks. Please wait a minute.")
@@ -799,9 +804,11 @@ async def parse_uploaded_file(
 @router.post("/rewrite", response_model=RewriteResponse)
 def rewrite_text(
     request: RewriteRequest,
+    response: Response,
     authorization: Optional[str] = Header(None),
 ):
     """Main rewrite endpoint with 7-stage processing, Ultra reconstruction, and authoritative quality analysis."""
+    response.headers["Cache-Control"] = "no-store"
     user = get_optional_user_from_token(authorization)
     return _execute_rewrite_pipeline(request, user)
 
@@ -933,6 +940,15 @@ def rewrite_single_sentence(
     }
 
 
+@router.get("/dictionary/{word}")
+def dictionary_lookup(word: str, response: Response):
+    """Look up meanings, synonyms (ranked by wordfreq when installed), antonyms, and simple-word equivalents."""
+    if not word.strip() or len(word.strip()) > 64:
+        raise HTTPException(422, "Provide a valid word (1–64 characters).")
+    response.headers["Cache-Control"] = "no-store"
+    return lookup_word(word.strip())
+
+
 @router.get("/system/metrics")
 def system_metrics():
     """Operational memory and model readiness diagnostics."""
@@ -940,6 +956,7 @@ def system_metrics():
         "memory": get_memory_snapshot(),
         "humanizer_engine": HUMANIZER_ENGINE,
         "local_models": get_model_manager().status(),
+        "dictionary_backends": dictionary_capabilities(),
         "status": "ok",
     }
 

@@ -32,6 +32,7 @@ from services.document_processor import check_not_cancelled
 from services.prompt_manager import build_naturalness_polish_prompt, build_targeted_section_prompt
 from prompts.cloakwriter_prompts import matches_short_essay
 from services.semantic_validator import validate_paragraphs_and_document
+from services.simple_dictionary import apply_simple_words, normalize_typography
 from writing import WritingSettings, style_profile, writing_profile
 
 logger = logging.getLogger(__name__)
@@ -153,12 +154,25 @@ class SevenStageHumanizeEngine:
 
         def consider(raw: str, stage_label: str) -> str:
             clean = extract_final_output(raw) if isinstance(raw, str) else ""
-            drafts = [clean] if flexible else _BREAK.split(clean.replace("\r\n", "\n"))[::2]
+            drafts = [clean] if flexible else [d.strip() for d in _BREAK.split(clean.replace("\r\n", "\n"))[::2] if d.strip()]
+            if not flexible and len(drafts) != len(originals):
+                # Also allow single-newline paragraph separation when model omits blank lines
+                alt_drafts = [ln.strip() for ln in clean.replace("\r\n", "\n").splitlines() if ln.strip()]
+                if len(alt_drafts) == len(originals):
+                    drafts = alt_drafts
             issues: list[str] = []
             if len(drafts) != len(originals):
                 issues.append("Keep every paragraph in its original position.")
             else:
                 for i, (source, draft) in enumerate(zip(originals, drafts)):
+                    draft = draft.strip()
+                    if mode in (RewriteMode.NATURAL, RewriteMode.STANDARD, RewriteMode.FLUENCY, RewriteMode.SIMPLE) and not format_override:
+                        simplified = apply_simple_words(draft)
+                        if (
+                            not settings.changed_keyword(source, simplified)
+                            and not candidate_issue(source, simplified, allow_reorder=allow_reorder, format_override=format_override)
+                        ):
+                            draft = simplified
                     problem = candidate_issue(source, draft, allow_reorder=allow_reorder, format_override=format_override)
                     if settings.short_essay and not matches_short_essay(draft):
                         problem = (
@@ -324,6 +338,17 @@ class SevenStageHumanizeEngine:
                         notes.append("The model draft offered no safe improvement over the local edit. The local edit was kept.")
                 else:
                     fallback_reason = "unchanged_original"
+            elif mode in (RewriteMode.NATURAL, RewriteMode.STANDARD, RewriteMode.FLUENCY, RewriteMode.SIMPLE) and not format_override:
+                # Simplify any remaining untouched paragraph safely via the offline simple-word dictionary
+                for i, source in enumerate(originals):
+                    if i not in model_edits:
+                        simplified = apply_simple_words(parts[2 * i])
+                        if (
+                            simplified != parts[2 * i]
+                            and not settings.changed_keyword(source, simplified)
+                            and not candidate_issue(source, simplified, allow_reorder=allow_reorder, format_override=format_override)
+                        ):
+                            parts[2 * i] = simplified
 
         result = "".join(parts)
         report = AICheckEngine.analyze(result).to_dict() if apply_detection_feedback else None
@@ -393,7 +418,11 @@ class SevenStageHumanizeEngine:
             if not chunks:
                 return text
             combined_out = rewrite_block("\n\n".join(chunks), structured=True)
-            revised = _BREAK.split(combined_out)[::2]
+            revised = [p.strip() for p in _BREAK.split(combined_out)[::2] if p.strip()]
+            if len(revised) != len(chunks):
+                alt_revised = [ln.strip() for ln in combined_out.replace("\r\n", "\n").splitlines() if ln.strip()]
+                if len(alt_revised) == len(chunks):
+                    revised = alt_revised
             if len(revised) != len(chunks):
                 # Fallback: process chunks individually instead of throwing away the whole rewrite
                 revised = [rewrite_block(c, structured=True) for c in chunks]

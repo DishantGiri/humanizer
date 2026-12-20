@@ -57,8 +57,9 @@ _COMMON_CAPS = {
 _GENERIC_GEO_CAPS = {
     "Hills", "Hill", "Range", "Valley", "Plains", "Plain", "River", "Lake",
     "Park", "City", "Town", "District", "Province", "State", "Country",
-    "Region", "Street", "Road", "Avenue", "University", "College", "School",
-    "Hospital", "Temple", "Center", "Centre", "Department", "Committee",
+    "Region", "Street", "Road", "Avenue", "Highway", "Highways", "Chowk",
+    "Square", "Mountain", "Mountains", "Foothills", "University", "College",
+    "School", "Hospital", "Temple", "Center", "Centre", "Department", "Committee",
 }
 
 
@@ -159,17 +160,22 @@ def consistency_issue(source: str, candidate: str, allow_reorder: bool = False, 
     else:
         if Counter(_qualifiers(source)) != Counter(_qualifiers(candidate)):
             return "A condition or degree of certainty changed."
-    if source.count("?") != candidate.count("?") or (source.endswith("?") and not candidate.endswith("?")):
+    src_trim, cand_trim = source.strip(), candidate.strip()
+    if src_trim.count("?") != cand_trim.count("?") or (src_trim.endswith("?") and not cand_trim.endswith("?")):
         return "A question changed."
-    if source.endswith((".", "!")) and not candidate.endswith((".", "!", '"', "”", ")", "]")):
+    if src_trim.endswith((".", "!")) and not cand_trim.endswith((".", "!", '"', "”", "'", "’", ")", "]")):
         return "The rewrite may be incomplete."
     if not format_override and (source.count("**") != candidate.count("**") or source.count("](") != candidate.count("](")):
         return "Inline formatting changed."
     name_target_cand = re.sub(r"^#\s+[^\n]+\n*", "", candidate.strip()) if format_override else candidate
     # In Heavy/Ultra/format-override mode, ensure original proper nouns stay present in the
-    # rewritten output (including H1 titles); don't reject explanatory acronyms introduced in prose.
+    # rewritten output (case-insensitive for capitalized geo words like "highways" / "Terai").
     if allow_reorder:
-        missing_src_names = _names(source, allow_reorder=True) - set(re.findall(r"\b\w+\b", candidate))
+        cand_lower_words = {w.lower() for w in re.findall(r"\b\w+\b", candidate)}
+        missing_src_names = {
+            n for n in _names(source, allow_reorder=True)
+            if n.lower() not in cand_lower_words
+        }
         if missing_src_names:
             return "A name or acronym may have changed."
     else:
