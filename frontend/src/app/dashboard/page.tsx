@@ -146,6 +146,7 @@ export default function DashboardPage() {
   const [mode, setMode] = useState<RewriteMode>('natural');
   const [level, setLevel] = useState<RewriteLevel>(3);
   const [loading, setLoading] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [progressStage, setProgressStage] = useState<{ stage: number; total: number; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLimitError, setIsLimitError] = useState(false);
@@ -435,8 +436,23 @@ export default function DashboardPage() {
 
   const setInputText = (text: string) => {
     updateInputText(text);
-    resetResults();
+    setCheckStats(null);
+    setCheckReport(null);
+    setError(null);
+    setIsLimitError(false);
   };
+
+  useEffect(() => {
+    if (!loading) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [loading]);
 
   useEffect(() => {
     if (!loading && (checkStats || result)) {
@@ -559,11 +575,19 @@ export default function DashboardPage() {
       const message = err instanceof Error ? err.message : 'An unexpected error occurred.';
       if (message === 'Request cancelled.') return;
       setResult(null);
-      if (message.toLowerCase().includes('limit reached')) {
+      const isPlanLimit =
+        message.toLowerCase().includes('limit reached') ||
+        message.toLowerCase().includes('allows up to') ||
+        message.toLowerCase().includes('upgrade');
+      if (isPlanLimit) {
         setIsLimitError(true);
         setError(message);
       } else {
-        toast.danger(message);
+        const displayMsg = /usage/i.test(message)
+          ? message
+          : `${message} No usage was charged.`;
+        setError(displayMsg);
+        toast.danger(displayMsg);
       }
     } finally {
       if (requestId === requestSeqRef.current) {
@@ -697,7 +721,8 @@ export default function DashboardPage() {
   };
 
   const handleClear = () => {
-    setInputText('');
+    resetResults();
+    updateInputText('');
     setError(null);
     setIsLimitError(false);
     setUploadedFileName(null);
@@ -1396,7 +1421,7 @@ export default function DashboardPage() {
                             </span>
                             {isUnderMin && (
                               <span className="chip" style={{ color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.35)' }}>
-                                Add at least 40 words
+                                Add at least 40 words — you have {inputWords}
                               </span>
                             )}
                             {isOverMax && (
@@ -1457,7 +1482,9 @@ export default function DashboardPage() {
                     {progressStage && !checking && (
                       <div className="progress-stage-bar">
                         <div className="progress-stage-bar__top">
-                          <span>Stage {progressStage.stage} of {progressStage.total}: {progressStage.label}</span>
+                          <span>
+                            Stage {progressStage.stage} of {progressStage.total}: {progressStage.label} ({elapsedSeconds}s)
+                          </span>
                           <button type="button" className="diff-copy-btn" onClick={handleCancelRewrite}>
                             <X size={12} />
                             <span>Cancel</span>
@@ -1707,10 +1734,12 @@ export default function DashboardPage() {
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#f43f5e', marginBottom: '2px' }}>
-                        {isLimitError || error.toLowerCase().includes('word') || error.toLowerCase().includes('plan') ? 'Plan Limit Reached' : 'Notice'}
+                        {isLimitError || error.toLowerCase().includes('limit reached') || error.toLowerCase().includes('allows up to') || error.toLowerCase().includes('upgrade')
+                          ? 'Plan Limit Reached'
+                          : 'Notice'}
                       </div>
                       <p style={{ margin: 0, fontSize: '0.88rem', color: '#e2e8f0', lineHeight: 1.45 }}>{error}</p>
-                      {(isLimitError || error.toLowerCase().includes('upgrade') || error.toLowerCase().includes('word')) && (
+                      {(isLimitError || error.toLowerCase().includes('limit reached') || error.toLowerCase().includes('allows up to') || error.toLowerCase().includes('upgrade')) && (
                         <button
                           type="button"
                           onClick={() => setActiveMenu('plans')}
