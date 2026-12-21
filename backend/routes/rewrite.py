@@ -53,7 +53,12 @@ from services.dictionary_service import dictionary_capabilities, lookup_word
 from services.humanizer_engine import HybridHumanizerEngine
 from services.quality_evaluator import evaluate_document_quality
 from services.report_generator import export_analysis_csv, export_analysis_json
-from services.sentence_humanizer import SentenceHumanizeRequest, humanize_sentence_by_sentence
+from services.sentence_humanizer import (
+    SentenceHumanizeRequest,
+    analyze_human_signals,
+    fix_flagged_sentences,
+    humanize_sentence_by_sentence,
+)
 from services.model_manager import get_model_manager
 from services.quality_analyzer import build_quality_analysis
 from services.readability_analyzer import count_prose_words
@@ -909,6 +914,39 @@ async def humanize_sentences_endpoint(
                 created_at,
             ),
         )
+    return result
+
+
+@router.post("/humanize/signals")
+def humanize_signals_endpoint(request: AICheckRequest, response: Response):
+    """Pure-Python human-writing signal analyzer (instant, zero LLM/API cost)."""
+    if not request.text.strip():
+        raise HTTPException(422, "Enter some text to analyze.")
+    response.headers["Cache-Control"] = "no-store"
+    return analyze_human_signals(request.text)
+
+
+@router.post("/humanize/fix-flagged")
+async def humanize_fix_flagged_endpoint(
+    request: SentenceHumanizeRequest,
+    response: Response,
+    authorization: Optional[str] = Header(None),
+):
+    """One-click targeted repair: rewrite only flagged sentences and return signal diff."""
+    response.headers["Cache-Control"] = "no-store"
+    user = get_optional_user_from_token(authorization)
+    user_id_str = user.id if user else "anonymous"
+    if is_rate_limited(f"humanize-fix:{user_id_str}", limit=20, window_seconds=60):
+        raise HTTPException(status_code=429, detail="Rate limit exceeded. Please wait a minute.")
+
+    result = await fix_flagged_sentences(request)
+    status_val = result.get("status")
+    if status_val in ("too_short", "too_long"):
+        response.status_code = 400
+    elif status_val == "rewrite_failed":
+        response.status_code = 422
+    elif status_val == "success" and result.get("charged") and result.get("fixed_sentence_count", 0) > 0 and user:
+        execute_query("UPDATE users SET usage_count = usage_count + 1 WHERE id = ?", (user.id,))
     return result
 
 

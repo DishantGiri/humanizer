@@ -27,8 +27,10 @@ import json
 import logging
 import os
 import re
+import statistics
 from collections import Counter
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from functools import lru_cache
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -36,6 +38,7 @@ from config import RewriteLevel, RewriteMode
 from rewriter import TextRewriter, generation_budget
 from services.grammar_checker import find_grammar_issues
 from services.sentence_segmenter import split_sentences as _fallback_split_sentences
+from services.simple_dictionary import load_cloakwriter_csv, load_simple_word_dictionary
 
 logger = logging.getLogger(__name__)
 
@@ -89,14 +92,32 @@ Hard rules:
    If unsure, keep the original word.
 
 Human writing:
-- Vary sentence length and openings; never 3 sentences with same length/opening.
-- Natural transitions only where needed. Prefer active voice and plain words
-  (use, help, show, many) over inflated words (utilize, facilitate, demonstrate).
-- Remove cliches: "in today's fast-paced world", "it is important to note that",
-  "delve into", "plays a crucial/vital role", "when it comes to", "a wide range of",
-  "leverage", "robust", "seamless", "cutting-edge", "game-changer", "unlock",
-  and furthermore/moreover/additionally chains. "In conclusion" at most once.
-- Contractions in Natural/Fluency/Creative/Standard; never in Academic/Professional.
+- Rhythm first: every paragraph needs at least one short sentence (4-9 words);
+  vary the rest (medium, long, short). Never 3 sentences of similar length or
+  same opening in a row. Vary paragraph length too; a 1-2 sentence paragraph is human.
+- Openings: never repeat the same opening word twice in a row. Mix subject,
+  time phrase, connector, question, and short fragment openings. Prefer a human
+  actor (teams, managers, you, we where mode allows) over "it is", "there is",
+  and "this has been driven by". Active voice default.
+- Kill stock transitions. Prefer "But", "So", "Still", "In practice",
+  "For example", "That said" — or no transition at all. "In conclusion" at most
+  once; better: end with a direct final point.
+- Plain words: use, help, show, buy, need, big, many, about. Ban list:
+  utilize, facilitate, demonstrate, robust, seamless, landscape (metaphor),
+  leverage, delve, crucial/vital/pivotal role, wide range of, when it comes to,
+  in today's fast-paced world, game-changer, cutting-edge, unlock, elevate,
+  and furthermore/moreover/additionally chains.
+- Concrete over generic: keep every specific name, number, and example in the
+  original; never flatten specifics (e.g. "Zoom, Slack, Teams") into vague labels
+  ("communication platforms").
+- Punctuation variety sparingly: an occasional dash aside, parentheses, or
+  rhetorical question where content type allows; never in academic/legal modes.
+- Contractions in Standard/Natural/Fluency/Creative/blog modes; never in
+  Academic/Professional.
+- Voice: blog = direct, second person; assignment = academic with varied rhythm,
+  no slang; business = concise, confident. Never invent facts, opinions, or
+  anecdotes the author did not provide.
+- Never use invisible/zero-width characters, homoglyphs, or deliberate typos.
 - If a noun repeats often, sometimes use a pronoun/shorter reference when 100% clear.
 
 Context: previous/next sentences are for flow only, do not rewrite them.
@@ -160,6 +181,42 @@ Keep numbers, names, terms, citations, placeholders and \u27e6P..\u27e7 tokens e
 Perfect grammar including plurals and subject-verb agreement.
 Return JSON only: {{"sentences": [{{"id": 1, "paragraph": 1, "rewritten": "..."}}]}}"""
 
+SIGNAL_REPAIR_PROMPT = """Rewrite ONLY these flagged sentences so they read more naturally and human.
+Fix every listed writing signal for each sentence:
+{targets}
+
+Rules:
+- Keep meaning, facts, numbers, names, citations, placeholders and \u27e6P..\u27e7 tokens EXACT.
+- Keep perfect grammar (plurals, agreement, articles, tense) and sentence type (? / !).
+- Keep negation counts identical. Do not add new facts, opinions, examples, or deliberate typos.
+- For rhythm/uniform length flags, you may split into one short (4-9 word) sentence plus one medium sentence inside the same rewritten string.
+- Never flatten specific examples/names into generic terms.
+
+Sentences (JSON): {originals}
+Return JSON only: {{"sentences": [{{"id": 1, "paragraph": 1, "rewritten": "..."}}]}}"""
+
+HARD_WORD_AND_SIGNAL_PROMPT = """Polish ONLY these sentences from an already-humanized draft so hard/formal words
+become plain, everyday human words AND any listed writing-signal issues are fixed.
+
+Targets per sentence:
+{targets}
+
+Rules:
+- Replace the listed hard/formal words/phrases with plain, natural human English that
+  fits the exact grammar, plural form, tense, and meaning of the sentence.
+- Dictionary hints (e.g. "term -> plain") are SUGGESTIONS ONLY — if a hint sounds
+  awkward, forced, or changes technical meaning, pick a better plain word or keep the original.
+- Keep ALL facts, meaning, numbers, names, citations, placeholders and \u27e6P..\u27e7 tokens EXACT.
+- Keep perfect grammar (plurals, agreement, articles, tense) and sentence type (? / !).
+- Keep negation counts identical. Do not add new facts, opinions, examples, or typos.
+- For rhythm/uniform length flags, you may split into one short (4-9 word) sentence plus
+  one medium sentence inside the same rewritten string.
+- Never repeat the same opening word as the previous sentence when fixing openings.
+- Never flatten specific names/examples (e.g. Zoom, Slack, Teams) into generic terms.
+
+Sentences (JSON): {originals}
+Return JSON only: {{"sentences": [{{"id": 1, "paragraph": 1, "rewritten": "..."}}]}}"""
+
 # Order matters: multi-line/container constructs first so inner quotes, links,
 # or dollar signs are not split prematurely. Patterns use bounded quantifiers
 # to guard against catastrophic backtracking (ReDoS).
@@ -193,6 +250,292 @@ _HEADING_PREFIX_RE = re.compile(r"^(#{1,6}\s+)(.*)$")
 _LIST_PREFIX_RE = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s+)(.+)$")
 _QUOTE_PREFIX_RE = re.compile(r"^(\s*>\s*)(.+)$")
 _TABLE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
+
+# ---------- human-signal analyzer (pure Python, zero LLM/API cost) ----------
+STOCK_TRANSITIONS: List[str] = [
+    "in conclusion",
+    "in addition",
+    "furthermore",
+    "moreover",
+    "however",
+    "as a result",
+    "consequently",
+    "nevertheless",
+    "in today's fast-paced world",
+    "it is important to note",
+    "when it comes to",
+    "plays a crucial role",
+    "plays a vital role",
+    "plays a pivotal role",
+    "a wide range of",
+    "in the realm of",
+]
+FORMAL_WORDS = {
+    "utilize", "facilitate", "demonstrate", "robust", "seamless", "leverage",
+    "delve", "crucial", "vital", "pivotal", "numerous", "approximately",
+    "furthermore", "moreover", "consequently", "nevertheless", "landscape",
+    "cutting-edge", "game-changer", "elevate", "unlock",
+}
+REPAIR_HINTS: Dict[str, str] = {
+    "stock transition": "remove or replace with a natural connector (But, So, Still, In practice, That said), or none",
+    "impersonal subject": "make the human actor explicit (teams, managers, you, we where mode allows), active voice",
+    "passive voice": "rewrite in active voice if the actor is known",
+    "over-formal vocabulary": "use plain everyday words (use, help, show, buy, need, big, many, about)",
+    "uniform sentence rhythm (3 similar lengths)": "split or shorten to create one short 4-9 word sentence nearby",
+    "repeated opening": "start with a different opening (subject, time phrase, connector, question, or short fragment)",
+    "repeated phrase": "vary wording or use a pronoun/shorter reference where 100% clear",
+}
+_IMPERSONAL_RE = re.compile(
+    r"\b(?:it is|there is|there are|this has been|has been driven|this transformation has been)\b",
+    re.I,
+)
+_PASSIVE_RE = re.compile(
+    r"\b(?:is|are|was|were|been|be|being)\s+(?:[a-z]+ly\s+)?[a-z]+(?:ed|en)\b",
+    re.I,
+)
+_CONTRACTION_RE = re.compile(r"\b\w+['\u2019](?:t|s|re|ve|ll|d|m)\b", re.I)
+SIGNAL_DISCLAIMER = "Internal writing-quality signal analysis, not an external AI detector score."
+
+
+def analyze_human_signals(text: str) -> Dict[str, Any]:
+    """Explain WHY text reads AI-like. Pure Python, zero LLM/API cost.
+
+    Returns document-level rhythm/style metrics plus per-sentence flags with
+    targeted repair hints. Writing-quality signal only — never a guarantee
+    about any external AI detector.
+    """
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return {
+            "sentences": 0,
+            "avg_sentence_words": 0.0,
+            "sentence_length_stdev": 0.0,
+            "short_sentence_percent": 0.0,
+            "long_sentence_percent": 0.0,
+            "passive_voice_percent": 0.0,
+            "repeated_openings": {},
+            "repeated_phrases": [],
+            "repeated_3grams": [],
+            "stock_transition_count": 0,
+            "formal_word_percent": 0.0,
+            "contraction_count": 0,
+            "flags": [],
+            "repair_hints": dict(REPAIR_HINTS),
+            "disclaimer": SIGNAL_DISCLAIMER,
+        }
+
+    # Preserve block boundaries when splitting so headings/blank lines don't glue together.
+    raw_sentences: List[str] = []
+    for block in re.split(r"\n+", cleaned):
+        b = block.strip()
+        if not b or _TABLE_ROW_RE.match(b) or b.startswith("#"):
+            continue
+        b = re.sub(r"^\s*(?:[-*+\u2022]|\d+[.)]|>)\s+", "", b).strip()
+        if not b:
+            continue
+        raw_sentences.extend(_segment_text(b))
+
+    sentences = [s.strip() for s in raw_sentences if len(s.split()) >= 3]
+    if not sentences:
+        return {
+            "sentences": 0,
+            "avg_sentence_words": 0.0,
+            "sentence_length_stdev": 0.0,
+            "short_sentence_percent": 0.0,
+            "long_sentence_percent": 0.0,
+            "passive_voice_percent": 0.0,
+            "repeated_openings": {},
+            "repeated_phrases": [],
+            "repeated_3grams": [],
+            "stock_transition_count": 0,
+            "formal_word_percent": 0.0,
+            "contraction_count": 0,
+            "flags": [],
+            "repair_hints": dict(REPAIR_HINTS),
+            "disclaimer": SIGNAL_DISCLAIMER,
+        }
+
+    lengths = [len(s.split()) for s in sentences]
+    words = re.findall(r"[A-Za-z'\u2019-]+", cleaned.lower())
+    openings_list = [re.sub(r"^[^A-Za-z0-9]+", "", s.split()[0].lower()) for s in sentences]
+    openings = Counter(o for o in openings_list if o)
+
+    ngrams4 = Counter(tuple(words[i : i + 4]) for i in range(max(0, len(words) - 3)))
+    repeated4 = [" ".join(g) for g, c in ngrams4.most_common(20) if c >= 3][:10]
+    ngrams3 = Counter(tuple(words[i : i + 3]) for i in range(max(0, len(words) - 2)))
+    repeated3 = [
+        " ".join(g) for g, c in ngrams3.most_common(30)
+        if c >= 3 and not any(" ".join(g) in p4 for p4 in repeated4)
+    ][:10]
+
+    flags: List[Dict[str, Any]] = []
+    passive_count = 0
+    for i, s in enumerate(sentences):
+        reasons: List[str] = []
+        low = s.lower()
+        if any(t in low for t in STOCK_TRANSITIONS):
+            reasons.append("stock transition")
+        if _IMPERSONAL_RE.search(low):
+            reasons.append("impersonal subject")
+        if _PASSIVE_RE.search(low):
+            passive_count += 1
+            reasons.append("passive voice")
+        if sum(1 for w in re.findall(r"[a-z'-]+", low) if w in FORMAL_WORDS) >= 2:
+            reasons.append("over-formal vocabulary")
+        if (
+            i >= 2
+            and max(lengths[i], lengths[i - 1], lengths[i - 2]) >= 12
+            and abs(lengths[i] - lengths[i - 1]) <= 3
+            and abs(lengths[i - 1] - lengths[i - 2]) <= 3
+        ):
+            reasons.append("uniform sentence rhythm (3 similar lengths)")
+        if i > 0 and openings_list[i] and openings_list[i] == openings_list[i - 1]:
+            reasons.append("repeated opening")
+        if repeated4 and any(p in low for p in repeated4):
+            reasons.append("repeated phrase")
+        if reasons:
+            flags.append({"index": i, "sentence": s, "reasons": reasons})
+
+    return {
+        "sentences": len(sentences),
+        "avg_sentence_words": round(statistics.mean(lengths), 1),
+        "sentence_length_stdev": round(statistics.pstdev(lengths), 1) if len(lengths) > 1 else 0.0,
+        "short_sentence_percent": round(100.0 * sum(1 for n in lengths if n <= 8) / len(lengths), 1),
+        "long_sentence_percent": round(100.0 * sum(1 for n in lengths if n >= 25) / len(lengths), 1),
+        "passive_voice_percent": round(100.0 * passive_count / len(sentences), 1),
+        "repeated_openings": {k: v for k, v in openings.items() if v >= 3},
+        "repeated_phrases": repeated4,
+        "repeated_3grams": repeated3,
+        "stock_transition_count": sum(cleaned.lower().count(t) for t in STOCK_TRANSITIONS),
+        "formal_word_percent": round(100.0 * sum(1 for w in words if w in FORMAL_WORDS) / max(1, len(words)), 2),
+        "contraction_count": len(_CONTRACTION_RE.findall(cleaned.lower())),
+        "flags": flags,
+        "repair_hints": dict(REPAIR_HINTS),
+        "disclaimer": SIGNAL_DISCLAIMER,
+    }
+
+
+def _signals_improved(before: Dict[str, Any], after: Dict[str, Any]) -> bool:
+    return (
+        after["sentence_length_stdev"] > before["sentence_length_stdev"]
+        or after["short_sentence_percent"] > before["short_sentence_percent"]
+        or after["stock_transition_count"] < before["stock_transition_count"]
+        or after["formal_word_percent"] < before["formal_word_percent"]
+        or len(after["repeated_phrases"]) < len(before["repeated_phrases"])
+        or len(after["flags"]) < len(before["flags"])
+    )
+
+
+def _signal_badness(sig: Dict[str, Any]) -> Tuple[int, int, float, int]:
+    return (
+        len(sig.get("flags") or []),
+        int(sig.get("stock_transition_count") or 0),
+        float(sig.get("formal_word_percent") or 0.0),
+        len(sig.get("repeated_phrases") or []),
+    )
+
+
+def _is_better_signals(cand: Dict[str, Any], base: Dict[str, Any]) -> bool:
+    c_bad, b_bad = _signal_badness(cand), _signal_badness(base)
+    if c_bad != b_bad:
+        return c_bad < b_bad
+    return (cand["sentence_length_stdev"] + cand["short_sentence_percent"]) > (
+        base["sentence_length_stdev"] + base["short_sentence_percent"]
+    )
+
+
+def _needs_signal_repair(before: Dict[str, Any], after: Dict[str, Any]) -> bool:
+    if not after.get("flags"):
+        return False
+    if not _signals_improved(before, after):
+        return True
+    has_rep_open = bool(after.get("repeated_openings")) or any(
+        "repeated opening" in f.get("reasons", []) for f in after["flags"]
+    )
+    return len(after["flags"]) >= 2 and (after.get("short_sentence_percent", 0.0) == 0.0 or has_rep_open)
+
+
+# ---------- dictionary-guided hard-word hints (CloakWriter-Words.csv + JSON) ----------
+@lru_cache(maxsize=1)
+def _build_hard_word_lookup() -> Tuple[List[Tuple[str, str]], Dict[str, str]]:
+    """Build (sorted_phrases, single_words) from CloakWriter-Words.csv + simple_words.json + FORMAL_WORDS."""
+    phrase_map: Dict[str, str] = {}
+    word_map: Dict[str, str] = {}
+
+    try:
+        dct = load_simple_word_dictionary()
+        phrase_map.update({k.lower(): v for k, v in (dct.get("phrases") or {}).items() if k and v})
+        word_map.update({k.lower(): v for k, v in (dct.get("words") or {}).items() if k and v})
+    except Exception:
+        pass
+
+    try:
+        for term, entry in load_cloakwriter_csv().items():
+            action = (entry.get("action") or "").strip()
+            plain = (entry.get("plain") or "").strip()
+            if action not in ("Try", "Check context", "Rephrase") or not plain or plain.lower() == term:
+                continue
+            if " " in term:
+                phrase_map.setdefault(term, plain)
+            elif term.isalpha() and len(term) >= 4:
+                word_map.setdefault(term, plain)
+    except Exception:
+        pass
+
+    for fw in FORMAL_WORDS:
+        word_map.setdefault(fw, "plain everyday word")
+
+    phrases = sorted(phrase_map.items(), key=lambda kv: len(kv[0]), reverse=True)
+    return phrases, word_map
+
+
+def find_hard_word_hints(
+    text: str,
+    excluded_terms: Optional[Set[str]] = None,
+    max_hits: int = 12,
+) -> List[Dict[str, str]]:
+    """Scan text for formal/hard words & phrases using the CloakWriter dictionary.
+
+    Returns contextual hint dicts (never performs blind string replacement).
+    Skips ALL-CAPS acronyms, protected tokens, and glossary/keyword terms.
+    """
+    if not text or not text.strip():
+        return []
+    phrases, word_map = _build_hard_word_lookup()
+    if not phrases and not word_map:
+        return []
+
+    excluded_low = {t.strip().lower() for t in (excluded_terms or set()) if t and t.strip()}
+    # Strip protected tokens before matching so placeholders are never scanned
+    scan = re.sub(r"\u27e6P\d+\u27e7", " ", text)
+    scan_low = scan.lower()
+    hits: List[Dict[str, str]] = []
+    seen: Set[str] = set()
+
+    for phrase, hint in phrases:
+        if len(hits) >= max_hits:
+            break
+        if phrase in excluded_low or phrase in seen or phrase not in scan_low:
+            continue
+        if re.search(r"\b" + re.escape(phrase) + r"\b", scan_low):
+            seen.add(phrase)
+            hits.append({"term": phrase, "hint": hint})
+
+    if len(hits) < max_hits:
+        for tok in re.findall(r"\b[A-Za-z][A-Za-z'-]{3,}\b", scan):
+            if len(hits) >= max_hits:
+                break
+            if tok.isupper() and len(tok) > 1:
+                continue
+            low = tok.lower()
+            if low in seen or low in excluded_low:
+                continue
+            hint = word_map.get(low)
+            if hint and not any(low in p.split() for p in seen if " " in p):
+                seen.add(low)
+                hits.append({"term": low, "hint": hint})
+
+    return hits
 
 _segmenter = None
 _spacy_nlp = None
@@ -315,7 +658,7 @@ def detect_content_type(text: str) -> str:
         ),
         (
             "college assignment/essay",
-            ("thesis", "essay", "assignment", "in conclusion", "argument", "counterargument", "furthermore", "this paper examines", "rubric", "semester", "professor"),
+            ("thesis", "essay", "assignment", "argument", "counterargument", "this paper examines", "rubric", "semester", "professor", "bibliography"),
             2,
         ),
         (
@@ -555,7 +898,13 @@ def _similarity(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, a.lower(), b.lower()).ratio()
 
 
-def validate_sentence(orig: Dict[str, Any], rewritten: str, level: Level) -> List[str]:
+def validate_sentence(
+    orig: Dict[str, Any],
+    rewritten: str,
+    level: Level,
+    *,
+    min_depth_override: Optional[float] = None,
+) -> List[str]:
     fails: List[str] = []
     if orig.get("passthrough") or orig.get("heading"):
         return fails
@@ -578,9 +927,12 @@ def validate_sentence(orig: Dict[str, Any], rewritten: str, level: Level) -> Lis
     if len(NEG_RE.findall(orig["text"])) != len(NEG_RE.findall(rewritten)):
         fails.append("negation count changed")
     sim = _similarity(orig["text"], rewritten)
-    if sim > 0.97:
+    max_sim = 0.99 if min_depth_override == 0.0 else 0.97
+    if sim > max_sim:
         fails.append("sentence unchanged")
-    elif 1 - sim < MIN_DEPTH[level] * 0.5:
+    elif min_depth_override is None and 1 - sim < MIN_DEPTH[level] * 0.5:
+        fails.append(f"change too shallow ({(1 - sim) * 100:.0f}%)")
+    elif min_depth_override is not None and 1 - sim < min_depth_override:
         fails.append(f"change too shallow ({(1 - sim) * 100:.0f}%)")
     ratio = len(rewritten.split()) / max(1, len(orig["text"].split()))
     if ratio < 0.55 or ratio > 1.6:
@@ -716,6 +1068,205 @@ def _rewrite_chunk_sync(
     return out
 
 
+def _reassemble_sentences(
+    sentences: List[Dict[str, Any]],
+    rewritten: Dict[int, str],
+    store: Dict[str, str],
+) -> str:
+    block_texts: Dict[int, str] = {}
+    block_kinds: Dict[int, str] = {}
+    for s in sentences:
+        p = s["paragraph"]
+        prefix = s.get("prefix", "")
+        block_kinds[p] = s.get("kind", "paragraph")
+        if s.get("passthrough"):
+            piece = f"{prefix}{s['text']}"
+        else:
+            cand = (rewritten.get(s["id"]) or s["text"]).strip()
+            if prefix and cand.startswith(prefix):
+                cand = cand[len(prefix):].lstrip()
+            piece = f"{prefix}{cand}"
+        block_texts[p] = (block_texts[p] + " " + piece) if p in block_texts else piece
+
+    parts: List[str] = []
+    prev_kind: Optional[str] = None
+    for p in sorted(block_texts):
+        kind = block_kinds[p]
+        if parts:
+            sep = "\n" if kind in ("list", "table", "quote") and prev_kind == kind else "\n\n"
+            parts.append(sep)
+        parts.append(block_texts[p])
+        prev_kind = kind
+    return restore_spans("".join(parts), store)
+
+
+def _match_flagged_targets(
+    sentences: List[Dict[str, Any]],
+    current_texts: Dict[int, str],
+    store: Dict[str, str],
+    flags: List[Dict[str, Any]],
+    max_targets: int = 12,
+) -> List[Tuple[Dict[str, Any], List[str]]]:
+    """Match flagged sentence strings back to editable sentence records."""
+    editable = [s for s in sentences if not s.get("passthrough") and len(s["text"].split()) >= 4]
+    matched: List[Tuple[Dict[str, Any], List[str]]] = []
+    seen_ids = set()
+    for flag in flags:
+        target_norm = re.sub(r"\s+", " ", flag["sentence"].strip()).lower()
+        best_s: Optional[Dict[str, Any]] = None
+        best_score = 0.0
+        for s in editable:
+            if s["id"] in seen_ids:
+                continue
+            cand_raw = current_texts.get(s["id"], s["text"])
+            cand_restored = restore_spans(cand_raw, store)
+            cand_norm = re.sub(r"\s+", " ", cand_restored.strip()).lower()
+            if cand_norm == target_norm:
+                best_s, best_score = s, 1.0
+                break
+            if target_norm in cand_norm or cand_norm in target_norm:
+                score = 0.92
+            else:
+                score = _similarity(cand_norm, target_norm)
+            if score > best_score:
+                best_score, best_s = score, s
+        if best_s is not None and best_score >= 0.80:
+            seen_ids.add(best_s["id"])
+            matched.append((best_s, list(flag["reasons"])))
+            if len(matched) >= max_targets:
+                break
+    return matched
+
+
+def _run_targeted_signal_repair_sync(
+    targets: List[Tuple[Dict[str, Any], List[str]]],
+    current_texts: Dict[int, str],
+    req: SentenceHumanizeRequest,
+    rewriter: TextRewriter,
+    *,
+    allow_small_edit: bool = False,
+) -> Dict[int, str]:
+    system = SYSTEM_PROMPT.format(
+        mode_block=MODE_BLOCKS[req.mode],
+        level_block=LEVEL_BLOCKS[req.level],
+        preferences_block=_preferences_block(req),
+    )
+    target_lines = []
+    originals = []
+    for s, reasons in targets:
+        hints = "; ".join(f"{r} ({REPAIR_HINTS.get(r, 'make phrasing natural')})" for r in reasons)
+        target_lines.append(f"- id {s['id']}: {hints}")
+        originals.append({"id": s["id"], "paragraph": s["paragraph"], "text": current_texts.get(s["id"], s["text"])})
+
+    user = SIGNAL_REPAIR_PROMPT.format(
+        targets="\n".join(target_lines),
+        originals=json.dumps(originals, ensure_ascii=False),
+    )
+    temp = min(1.0, TEMPERATURE[req.level] + 0.1)
+    with generation_budget():
+        repaired = _call_llm_json(rewriter, system, user, temp, prefer_fallback=False)
+
+    accepted: Dict[int, str] = {}
+    min_depth = 0.0 if allow_small_edit else None
+    for s, _ in targets:
+        cand = repaired.get(s["id"])
+        if not cand or not cand.strip():
+            continue
+        base_orig = {**s, "text": current_texts.get(s["id"], s["text"])}
+        if not validate_sentence(base_orig, cand, req.level, min_depth_override=min_depth):
+            accepted[s["id"]] = cand.strip()
+    return accepted
+
+
+def _run_hard_word_and_signal_pass_sync(
+    targets: List[Dict[str, Any]],
+    current_texts: Dict[int, str],
+    req: SentenceHumanizeRequest,
+    rewriter: TextRewriter,
+) -> Dict[int, str]:
+    """Single safe AI pass that turns dictionary-flagged hard words into plain human wording
+    and fixes listed writing-signal flags. Validates every sentence before accepting."""
+    system = SYSTEM_PROMPT.format(
+        mode_block=MODE_BLOCKS[req.mode],
+        level_block=LEVEL_BLOCKS[req.level],
+        preferences_block=_preferences_block(req),
+    )
+    target_lines: List[str] = []
+    originals: List[Dict[str, Any]] = []
+    for t in targets:
+        s = t["sentence"]
+        parts: List[str] = []
+        hw = t.get("hard_words") or []
+        if hw:
+            parts.append("hard words to simplify: " + ", ".join(f'"{h["term"]}" -> "{h["hint"]}"' for h in hw))
+        reasons = t.get("signal_reasons") or []
+        if reasons:
+            parts.append("signals: " + "; ".join(f"{r} ({REPAIR_HINTS.get(r, 'make phrasing natural')})" for r in reasons))
+        target_lines.append(f"- id {s['id']}: " + " | ".join(parts))
+        originals.append({
+            "id": s["id"],
+            "paragraph": s["paragraph"],
+            "previous": s.get("previous", ""),
+            "text": current_texts.get(s["id"], s["text"]),
+        })
+
+    user = HARD_WORD_AND_SIGNAL_PROMPT.format(
+        targets="\n".join(target_lines),
+        originals=json.dumps(originals, ensure_ascii=False),
+    )
+    temp = min(1.0, TEMPERATURE[req.level] + 0.05)
+    with generation_budget():
+        repaired = _call_llm_json(rewriter, system, user, temp, prefer_fallback=False)
+
+    accepted: Dict[int, str] = {}
+    for t in targets:
+        s = t["sentence"]
+        cand = repaired.get(s["id"])
+        if not cand or not cand.strip():
+            continue
+        base_orig = {**s, "text": current_texts.get(s["id"], s["text"])}
+        if not validate_sentence(base_orig, cand, req.level, min_depth_override=0.0):
+            accepted[s["id"]] = cand.strip()
+    return accepted
+
+
+def _collect_stage2_targets(
+    sentences: List[Dict[str, Any]],
+    current_texts: Dict[int, str],
+    store: Dict[str, str],
+    signals: Dict[str, Any],
+    excluded_terms: Set[str],
+    *,
+    include_signals: bool,
+    max_targets: int = 12,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]]]:
+    """Collect editable sentences that have dictionary hard words and/or signal flags."""
+    editable = [s for s in sentences if not s.get("passthrough") and len(s["text"].split()) >= 4]
+    by_id: Dict[int, Dict[str, Any]] = {}
+    all_hw_before: List[Dict[str, str]] = []
+    seen_hw: Set[str] = set()
+
+    for s in editable:
+        cur = current_texts.get(s["id"], s["text"])
+        hw = find_hard_word_hints(cur, excluded_terms=excluded_terms, max_hits=6)
+        if hw:
+            by_id[s["id"]] = {"sentence": s, "hard_words": hw, "signal_reasons": []}
+            for item in hw:
+                if item["term"] not in seen_hw:
+                    seen_hw.add(item["term"])
+                    all_hw_before.append(item)
+
+    if include_signals and signals.get("flags"):
+        for s, reasons in _match_flagged_targets(sentences, current_texts, store, signals["flags"], max_targets=max_targets):
+            if s["id"] in by_id:
+                by_id[s["id"]]["signal_reasons"] = reasons
+            else:
+                by_id[s["id"]] = {"sentence": s, "hard_words": [], "signal_reasons": reasons}
+
+    ordered = [by_id[s["id"]] for s in editable if s["id"] in by_id][:max_targets]
+    return ordered, all_hw_before
+
+
 async def humanize_sentence_by_sentence(
     req: SentenceHumanizeRequest,
     rewriter: Optional[TextRewriter] = None,
@@ -736,11 +1287,13 @@ async def humanize_sentence_by_sentence(
 
     raw_ct = (req.content_type or "").strip().lower()
     content_type = detect_content_type(req.text) if raw_ct in {"", "other", "auto"} else req.content_type.strip()
+    signals_before = analyze_human_signals(req.text)
 
     protected, store = protect_spans(req.text)
     blocks = split_blocks(protected)
     sentences = build_sentences(blocks)
     glossary = build_glossary(req.text, req.keywords)
+    excluded_terms = set(glossary) | set(req.keywords)
     chunks = chunk_sentences(sentences)
     rw = rewriter or TextRewriter()
     semaphore = asyncio.Semaphore(3)
@@ -777,32 +1330,7 @@ async def humanize_sentence_by_sentence(
             "message": "We could not rewrite this text safely. No usage was charged. Try Advanced level.",
         }
 
-    block_texts: Dict[int, str] = {}
-    block_kinds: Dict[int, str] = {}
-    for s in sentences:
-        p = s["paragraph"]
-        prefix = s.get("prefix", "")
-        block_kinds[p] = s.get("kind", "paragraph")
-        if s.get("passthrough"):
-            piece = f"{prefix}{s['text']}"
-        else:
-            cand = (rewritten.get(s["id"]) or s["text"]).strip()
-            if prefix and cand.startswith(prefix):
-                cand = cand[len(prefix):].lstrip()
-            piece = f"{prefix}{cand}"
-        block_texts[p] = (block_texts[p] + " " + piece) if p in block_texts else piece
-
-    parts: List[str] = []
-    prev_kind: Optional[str] = None
-    for p in sorted(block_texts):
-        kind = block_kinds[p]
-        if parts:
-            sep = "\n" if kind in ("list", "table", "quote") and prev_kind == kind else "\n\n"
-            parts.append(sep)
-        parts.append(block_texts[p])
-        prev_kind = kind
-    output = "".join(parts)
-    output = restore_spans(output, store)
+    output = _reassemble_sentences(sentences, rewritten, store)
     if "\u27e6P" in output:
         return {
             "status": "rewrite_failed",
@@ -812,6 +1340,60 @@ async def humanize_sentence_by_sentence(
         }
 
     body = [s for s in sentences if not s.get("passthrough")]
+    signals_after = analyze_human_signals(output)
+    hard_words_before = find_hard_word_hints(output, excluded_terms=excluded_terms, max_hits=20)
+    hard_words_after = hard_words_before
+    hard_word_pass_applied = False
+    targeted_repair_applied = False
+    simplified_sentence_count = 0
+
+    # Stage 2 (capped at 1 extra AI call):
+    # Simplify any dictionary-flagged hard/formal words surviving in the Stage 1 AI output,
+    # and fix signal flags when signals didn't improve or rhythm/repeated openings remain.
+    want_signals = words_in >= 40 and _needs_signal_repair(signals_before, signals_after)
+    if (
+        body
+        and req.mode != "academic"
+        and content_type != "legal/policy"
+        and (hard_words_before or want_signals)
+    ):
+        targets, _ = _collect_stage2_targets(
+            sentences,
+            rewritten,
+            store,
+            signals_after,
+            excluded_terms,
+            include_signals=want_signals,
+        )
+        if targets:
+            try:
+                patched = await asyncio.to_thread(
+                    _run_hard_word_and_signal_pass_sync,
+                    targets,
+                    rewritten,
+                    req,
+                    rw,
+                )
+            except Exception as err:
+                logger.info("Stage 2 hard-word/signal pass skipped (%s).", type(err).__name__)
+                patched = {}
+            if patched:
+                cand_map = {**rewritten, **patched}
+                cand_output = _reassemble_sentences(sentences, cand_map, store)
+                if "\u27e6P" not in cand_output:
+                    cand_hw_after = find_hard_word_hints(cand_output, excluded_terms=excluded_terms, max_hits=20)
+                    cand_signals = analyze_human_signals(cand_output)
+                    hw_reduced = len(cand_hw_after) < len(hard_words_before)
+                    sig_better = _is_better_signals(cand_signals, signals_after)
+                    if hw_reduced or sig_better:
+                        rewritten = cand_map
+                        output = cand_output
+                        hard_words_after = cand_hw_after
+                        signals_after = cand_signals
+                        simplified_sentence_count = len(patched)
+                        hard_word_pass_applied = hw_reduced
+                        targeted_repair_applied = sig_better
+
     if body:
         sims = [_similarity(s["text"], rewritten.get(s["id"], s["text"])) for s in body]
         depth = round((1 - sum(sims) / len(sims)) * 100, 1)
@@ -835,6 +1417,17 @@ async def humanize_sentence_by_sentence(
         "text": output,
         "charged": True,
         "content_type": content_type,
+        "hard_word_pass_applied": hard_word_pass_applied,
+        "simplified_sentence_count": simplified_sentence_count,
+        "hard_words_before": hard_words_before,
+        "hard_words_after": hard_words_after,
+        "human_signals": {
+            "before": signals_before,
+            "after": signals_after,
+            "improved": _signals_improved(signals_before, signals_after),
+            "targeted_repair_applied": targeted_repair_applied,
+            "disclaimer": SIGNAL_DISCLAIMER,
+        },
         "stats": {
             "words_in": words_in,
             "words_out": len(output.split()),
@@ -843,5 +1436,125 @@ async def humanize_sentence_by_sentence(
             "total_sentences": len(body),
             "readability_grade": grade,
             "meaning_similarity": meaning_sim,
+        },
+    }
+
+
+async def fix_flagged_sentences(
+    req: SentenceHumanizeRequest,
+    rewriter: Optional[TextRewriter] = None,
+) -> Dict[str, Any]:
+    """One-click targeted repair: rewrite ONLY flagged sentences, keep everything else verbatim."""
+    words_in = len(req.text.split())
+    if words_in < MIN_UNIVERSAL_WORDS:
+        return {
+            "status": "too_short",
+            "charged": False,
+            "message": f"Add at least {MIN_UNIVERSAL_WORDS} words to analyze and fix.",
+        }
+    if words_in > MAX_UNIVERSAL_WORDS:
+        return {
+            "status": "too_long",
+            "charged": False,
+            "message": f"Text exceeds the {MAX_UNIVERSAL_WORDS:,}-word limit.",
+        }
+
+    raw_ct = (req.content_type or "").strip().lower()
+    content_type = detect_content_type(req.text) if raw_ct in {"", "other", "auto"} else req.content_type.strip()
+    signals_before = analyze_human_signals(req.text)
+
+    if not signals_before["flags"]:
+        return {
+            "status": "success",
+            "text": req.text,
+            "charged": False,
+            "content_type": content_type,
+            "fixed_sentence_count": 0,
+            "message": "No flagged sentences found.",
+            "human_signals": {
+                "before": signals_before,
+                "after": signals_before,
+                "improved": False,
+                "targeted_repair_applied": False,
+                "disclaimer": SIGNAL_DISCLAIMER,
+            },
+        }
+
+    protected, store = protect_spans(req.text)
+    blocks = split_blocks(protected)
+    sentences = build_sentences(blocks)
+    current_texts = {s["id"]: s["text"] for s in sentences}
+    targets = _match_flagged_targets(sentences, current_texts, store, signals_before["flags"])
+    if not targets:
+        return {
+            "status": "success",
+            "text": req.text,
+            "charged": False,
+            "content_type": content_type,
+            "fixed_sentence_count": 0,
+            "message": "No editable flagged sentences matched.",
+            "human_signals": {
+                "before": signals_before,
+                "after": signals_before,
+                "improved": False,
+                "targeted_repair_applied": False,
+                "disclaimer": SIGNAL_DISCLAIMER,
+            },
+        }
+
+    rw = rewriter or TextRewriter()
+    try:
+        patched = await asyncio.to_thread(
+            _run_targeted_signal_repair_sync,
+            targets,
+            current_texts,
+            req,
+            rw,
+            allow_small_edit=True,
+        )
+    except Exception as err:
+        logger.warning("Fix-flagged provider failure (%s).", type(err).__name__)
+        return {
+            "status": "rewrite_failed",
+            "charged": False,
+            "content_type": content_type,
+            "message": "We could not reach the rewriting model right now. No usage was charged.",
+        }
+
+    if not patched:
+        return {
+            "status": "rewrite_failed",
+            "charged": False,
+            "content_type": content_type,
+            "message": "No flagged sentences passed safety checks after editing. No usage was charged.",
+        }
+
+    cand_map = {**current_texts, **patched}
+    output = _reassemble_sentences(sentences, cand_map, store)
+    if "\u27e6P" in output:
+        return {
+            "status": "rewrite_failed",
+            "charged": False,
+            "content_type": content_type,
+            "message": "Internal formatting error. No usage was charged.",
+        }
+
+    signals_after = analyze_human_signals(output)
+    return {
+        "status": "success",
+        "text": output,
+        "charged": True,
+        "content_type": content_type,
+        "fixed_sentence_count": len(patched),
+        "human_signals": {
+            "before": signals_before,
+            "after": signals_after,
+            "improved": _signals_improved(signals_before, signals_after),
+            "targeted_repair_applied": True,
+            "disclaimer": SIGNAL_DISCLAIMER,
+        },
+        "stats": {
+            "words_in": words_in,
+            "words_out": len(output.split()),
         },
     }
