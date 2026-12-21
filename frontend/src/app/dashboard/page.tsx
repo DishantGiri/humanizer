@@ -755,8 +755,14 @@ export default function DashboardPage() {
     URL.revokeObjectURL(url);
   };
 
-  const inputIsMarkdown = isMarkdownUpload || detectMarkdown(inputText);
-  const outputIsMarkdown = Boolean(result?.is_markdown) || isMarkdownUpload || detectMarkdown(outputText);
+  const inputIsMarkdown = React.useMemo(
+    () => isMarkdownUpload || detectMarkdown(inputText),
+    [isMarkdownUpload, inputText],
+  );
+  const outputIsMarkdown = React.useMemo(
+    () => Boolean(result?.is_markdown) || isMarkdownUpload || detectMarkdown(outputText),
+    [result?.is_markdown, isMarkdownUpload, outputText],
+  );
 
   const handleInputPaste: React.ClipboardEventHandler<HTMLTextAreaElement> = (e) => {
     const pasted = e.clipboardData?.getData('text/plain') || '';
@@ -767,7 +773,9 @@ export default function DashboardPage() {
     const end = target.selectionEnd ?? inputText.length;
     const combined = `${inputText.slice(0, start)}${pasted}${inputText.slice(end)}`.slice(0, 40000);
     setInputText(combined);
-    setInputViewMode('wysiwyg');
+    if (combined.length <= 8000) {
+      setInputViewMode('wysiwyg');
+    }
   };
 
   const handleRemoveMarkdown = () => {

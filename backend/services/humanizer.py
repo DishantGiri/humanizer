@@ -342,17 +342,19 @@ class SevenStageHumanizeEngine:
                         notes.append("The model draft offered no safe improvement over the local edit. The local edit was kept.")
                 else:
                     fallback_reason = "unchanged_original"
-            elif mode in (RewriteMode.NATURAL, RewriteMode.STANDARD, RewriteMode.FLUENCY, RewriteMode.SIMPLE) and not format_override:
-                # Simplify any remaining untouched paragraph safely via the offline simple-word dictionary
+            else:
+                # Ensure no eligible paragraph is left completely untouched when safe edits exist
                 for i, source in enumerate(originals):
-                    if i not in model_edits:
-                        simplified = apply_simple_words(parts[2 * i])
+                    if i not in model_edits and parts[2 * i].strip() == source.strip() and len(source.split()) >= 6:
+                        candidate = apply_simple_words(parts[2 * i]) if not preserve_register else parts[2 * i]
+                        if candidate.strip() == source.strip():
+                            candidate = local_edit(source)
                         if (
-                            simplified != parts[2 * i]
-                            and not settings.changed_keyword(source, simplified)
-                            and not candidate_issue(source, simplified, allow_reorder=allow_reorder, format_override=format_override)
+                            candidate.strip() != source.strip()
+                            and not settings.changed_keyword(source, candidate)
+                            and not candidate_issue(source, candidate, allow_reorder=allow_reorder, format_override=format_override)
                         ):
-                            parts[2 * i] = simplified
+                            parts[2 * i] = candidate
 
         result = "".join(parts)
         report = AICheckEngine.analyze(result).to_dict() if apply_detection_feedback else None

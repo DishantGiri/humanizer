@@ -8,7 +8,7 @@ const TABLE_DELIMITER_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|){1,40}\s*(?::?-{3,}:?\s*
 const CODE_FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/m;
 const BLOCKQUOTE_RE = /^\s{0,3}>\s+\S/m;
 const HR_RE = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})(?:[ \t]+[-*_]+)*\s*$/m;
-const LINK_OR_IMG_RE = /!?\[[^\]\n]+\]\([^)\n]+\)/;
+const LINK_OR_IMG_RE = /!?\[[^\]\n]{1,300}\]\([^)\n]{1,500}\)/;
 const BOLD_OR_CODE_RE = /\*\*[^\s*][^*\n]*?\*\*|`[^`\n]+`/;
 const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s+\S/gm;
 
@@ -57,8 +57,8 @@ export function stripMarkdown(text: string): string {
     .replace(/^\s{0,3}(`{3,}|~{3,})[^\n]*$/gm, '')
     .replace(/^\s*\|?(?:\s*:?-{3,}:?\s*\|){1,40}\s*(?::?-{3,}:?\s*\|?)?\s*$/gm, '')
     .replace(/^\s{0,3}(?:-{3,}|\*{3,}|_{3,})(?:[ \t]+[-*_]+)*\s*$/gm, '')
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/!\[([^\]\n]{0,300})\]\([^)\n]{1,500}\)/g, '$1')
+    .replace(/\[([^\]\n]{1,300})\]\([^)\n]{1,500}\)/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
     .replace(/^\s{0,3}(?:>\s*)+/gm, '')
     .replace(/^\s*[-*+•]\s+/gm, '')

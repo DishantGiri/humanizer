@@ -11,6 +11,7 @@ from services.macro_analyzer import analyze_macro
 from services.micro_analyzer import analyze_micro
 from services.semantic_validator import validate_paragraphs_and_document
 from services.sentence_analyzer import analyze_sentences
+from services.vocabulary_tiers import analyze_vocabulary_tiers, detect_writing_patterns
 
 
 def evaluate_document_quality(
@@ -79,5 +80,7 @@ def evaluate_document_quality(
             "meaning_preservation": meaning_preservation,
             "overall_editorial_quality": overall_editorial_quality,
         },
+        "vocabulary_tiers": analyze_vocabulary_tiers(text),
+        "writing_patterns": detect_writing_patterns(text),
         "ai_signals": detector_report,
     }
