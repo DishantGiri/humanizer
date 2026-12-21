@@ -143,8 +143,8 @@ export default function DashboardPage() {
   const [checkReport, setCheckReport] = useState<AICheckReport | null>(null);
   const checking = tool === 'grammar' || tool === 'detector';
   const [inputText, updateInputText] = useState('');
-  const [mode, setMode] = useState<RewriteMode>('standard');
-  const [level, setLevel] = useState<RewriteLevel>(2);
+  const [mode, setMode] = useState<RewriteMode>('natural');
+  const [level, setLevel] = useState<RewriteLevel>(3);
   const [loading, setLoading] = useState(false);
   const [progressStage, setProgressStage] = useState<{ stage: number; total: number; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1370,14 +1370,41 @@ export default function DashboardPage() {
                     <div className="counter-chips">
                       {(() => {
                         const inputWords = countProseWords(inputText, inputIsMarkdown);
+                        const planMaxMap: Record<string, number> = {
+                          free: 400,
+                          starter: 1000,
+                          plus: 1000,
+                          pro: 2500,
+                          enterprise: 5000,
+                        };
+                        const maxWords = planMaxMap[user?.plan || 'free'] ?? 400;
                         const isUnderMin = !checking && inputWords > 0 && inputWords < 40;
-  return (
-                          <span
-                            className={`chip ${isUnderMin ? 'chip--warning' : ''}`}
-                            style={isUnderMin ? { color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.4)' } : undefined}
-                          >
-                            {inputWords} words {isUnderMin ? '(min 40)' : ''}
-                          </span>
+                        const isOverMax = !checking && inputWords > maxWords;
+                        return (
+                          <>
+                            <span
+                              className={`chip ${isUnderMin || isOverMax ? 'chip--warning' : ''}`}
+                              style={
+                                isOverMax
+                                  ? { color: '#f43f5e', borderColor: 'rgba(244, 63, 94, 0.45)' }
+                                  : isUnderMin
+                                    ? { color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.4)' }
+                                    : undefined
+                              }
+                            >
+                              {inputWords} / {maxWords} words
+                            </span>
+                            {isUnderMin && (
+                              <span className="chip" style={{ color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.35)' }}>
+                                Add at least 40 words
+                              </span>
+                            )}
+                            {isOverMax && (
+                              <span className="chip" style={{ color: '#f43f5e', borderColor: 'rgba(244, 63, 94, 0.4)' }}>
+                                Exceeds {maxWords}-word limit
+                              </span>
+                            )}
+                          </>
                         );
                       })()}
                       <span className="chip">{inputText.length} chars</span>
@@ -1388,7 +1415,22 @@ export default function DashboardPage() {
                         id="rewrite-button"
                         type="button"
                         className="action-btn-solid"
-                        disabled={loading || fileParsing || !inputText.trim() || (tool === 'personal' && !profileReady)}
+                        disabled={(() => {
+                          if (loading || fileParsing || !inputText.trim() || (tool === 'personal' && !profileReady)) {
+                            return true;
+                          }
+                          if (checking) return false;
+                          const inputWords = countProseWords(inputText, inputIsMarkdown);
+                          const planMaxMap: Record<string, number> = {
+                            free: 400,
+                            starter: 1000,
+                            plus: 1000,
+                            pro: 2500,
+                            enterprise: 5000,
+                          };
+                          const maxWords = planMaxMap[user?.plan || 'free'] ?? 400;
+                          return inputWords < 40 || inputWords > maxWords;
+                        })()}
                         onClick={handleRewrite}
                         aria-label={tools[tool].action}
                       >

@@ -144,13 +144,9 @@ class SevenStageHumanizeEngine:
                 score += min(4, 4 * abs(len(prose.split()) - target) / max(target, 1))
             return score
 
-        # For Light/Moderate, seed baseline with local plain-language edit.
-        # For Heavy/Ultra, keep originals as baseline until the model reconstructs them,
-        # only falling back to local_edit if the model is offline/unavailable.
+        # Keep originals as baseline for ALL levels so we never seed drafts with naive
+        # local synonym swaps; local_edit only runs if the LLM provider is completely offline.
         model_edits: set[int] = set()
-        if level_val < RewriteLevel.HEAVY:
-            for i, source in enumerate(originals):
-                parts[2 * i] = local_edit(source)
 
         def consider(raw: str, stage_label: str) -> str:
             clean = extract_final_output(raw) if isinstance(raw, str) else ""
@@ -179,11 +175,6 @@ class SevenStageHumanizeEngine:
                     if problem:
                         issues.append(problem)
                         continue
-
-                    if not personal and not preserve_register and not format_override and level_val < RewriteLevel.HEAVY:
-                        polished = local_edit(draft)
-                        if not candidate_issue(source, polished, allow_reorder=allow_reorder, format_override=format_override):
-                            draft = polished
 
                     current = parts[2 * i]
                     def _norm_ws(t: str) -> str:
@@ -220,7 +211,7 @@ class SevenStageHumanizeEngine:
                     # has already passed; use a generous style-cost ceiling so valid scholarly or
                     # structural rewrites are never discarded back to unchanged_original.
                     if i not in model_edits:
-                        allowed_delta = 20.0 if preserve_register else (12.0 if level_val >= RewriteLevel.HEAVY else 8.0)
+                        allowed_delta = 24.0 if preserve_register else (16.0 if level_val >= RewriteLevel.HEAVY else 10.0)
                     else:
                         allowed_delta = -0.01
                     if delta <= allowed_delta:
@@ -266,28 +257,29 @@ class SevenStageHumanizeEngine:
             feedback = consider(raw, "First draft")
             _emit(on_progress, 6, "Validating semantic meaning and factual integrity")
 
+            # Retry loop (Stages 5–6): retry failed drafts at higher temperature with specific feedback.
             for attempt in range(MAX_RETRIES):
                 check_not_cancelled(job_id)
-                if not feedback and (attempt or level_val < RewriteLevel.HEAVY):
+                if not feedback and model_edits:
                     break
-                if not feedback and level_val >= RewriteLevel.HEAVY and model_edits:
-                    # Draft already passed all factual, grammar, semantic, and structural checks cleanly.
+                if not feedback and not attempt and level_val < RewriteLevel.HEAVY:
                     break
                 _emit(on_progress, 7, "Refining sections that need targeted fixes")
                 retry_note = feedback
-                if not model_edits and level_val >= RewriteLevel.HEAVY:
+                if not model_edits:
                     retry_note = (
-                        f"Your previous draft was not accepted ({feedback}). "
+                        f"Your previous draft was not accepted ({feedback or 'too close to original'}). "
                         "Produce a fresh, thoroughly reworded rewrite of the source text in the requested mode "
-                        "while keeping every fact, actor, number, and meaning intact."
+                        "while keeping every fact, actor, number, plural, verb agreement, and meaning intact."
                     )
                 system, user = build_naturalness_polish_prompt(
                     "".join(parts), text, mode, level, preserve_markdown, settings, retry_note
                 )
                 try:
                     review = self.rewriter._call_llm(
-                        system, user, temperature=0.35 if level_val < 4 else 0.55,
+                        system, user, temperature=min(1.0, (0.55 if level_val < 3 else 0.7) + 0.15 * attempt),
                         frequency_penalty=0.0, presence_penalty=0.0,
+                        prefer_fallback_model=(attempt >= 1),
                     )
                 except Exception as error:
                     logger.info("Keeping earlier edit (%s).", type(error).__name__)
@@ -303,7 +295,7 @@ class SevenStageHumanizeEngine:
                         break
                     draft_para = parts[2 * idx]
                     para_issue = candidate_issue(orig_para, draft_para, allow_reorder=allow_reorder, format_override=format_override)
-                    if para_issue or (idx not in model_edits and draft_para == orig_para and level_val >= RewriteLevel.HEAVY):
+                    if para_issue or (idx not in model_edits and draft_para == orig_para):
                         repaired_count += 1
                         try:
                             sys_p, usr_p = build_targeted_section_prompt(

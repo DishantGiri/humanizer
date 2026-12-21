@@ -15,7 +15,14 @@ logger = logging.getLogger(__name__)
 
 @lru_cache(maxsize=1)
 def _get_language_tool():
-    """Lazily initialize LanguageTool once per worker if explicitly enabled and local/Java available."""
+    """Lazily initialize LanguageTool once per worker (supports remote LT_URL or local ENABLE_LANGUAGETOOL=true)."""
+    lt_url = os.getenv("LT_URL", "").strip()
+    if lt_url:
+        try:
+            import language_tool_python
+            return language_tool_python.LanguageTool("en-US", remote_server=lt_url)
+        except Exception as err:
+            logger.info("Remote LanguageTool (%s) unavailable (%s).", lt_url, type(err).__name__)
     if os.getenv("ENABLE_LANGUAGETOOL", "false").lower() != "true":
         return None
     try:
@@ -61,11 +68,39 @@ def find_grammar_issues(text: str, use_languagetool: bool = False) -> List[Dict[
             "Remove the repeated word if unintended.",
         ),
         (
-            r"(?i)\b(?:they|we|you) (?:is|has|does)\b|\b(?:he|she|it) (?:are|have|do)\b",
+            r"(?i)\b(?:they|we|you)\s+(?:is|has|does|was)\b|\b(?:he|she|it)\s+(?:are|have|do|were)\b|\bi\s+(?:is|are|has)\b",
             "Check subject and verb agreement.",
         ),
         (
-            r"(?i)\b(?:teh|recieve|seperate|occured|definately|grammer)\b",
+            r"(?i)\b(?:he|she|it)\s+(?:go|want|need|make|take|give|come|work|like|run)\b",
+            "Check third-person singular verb agreement (add -s/-es).",
+        ),
+        (
+            r"(?i)\b(?:doesn't|didn't|don't)\s+(?:goes|went|works|needs|wants|makes|takes|gives|runs|likes)\b",
+            "Use the base verb after 'do/does/did not'.",
+        ),
+        (
+            r"(?i)\b(?:could|should|would|must|might)\s+of\b",
+            "Use 'have' instead of 'of' after modal verbs (e.g., 'could have').",
+        ),
+        (
+            r"(?i)\ba\s+(?!uni|use|eur|one\b|once\b|u\.s\.)[aeiou][a-z]{2,}\b",
+            "Use 'an' before a vowel sound.",
+        ),
+        (
+            r"(?i)\ban\s+(?!hour|honest|honor|heir|hono)[bcdfghjklmnpqrstvwxyz][a-z]+\b",
+            "Use 'a' before a consonant sound.",
+        ),
+        (
+            r"(?i)\b(?:more\s+better|more\s+worse|most\s+best|most\s+worst|very\s+unique)\b",
+            "Avoid double comparatives or superlatives.",
+        ),
+        (
+            r"(?i)\b(?:their\s+(?:is|are|was|were)|your\s+welcome|its\s+(?:a|the|not|very|been|going))\b",
+            "Check homophone spelling ('there'/'their', 'you're'/'your', 'it's'/'its').",
+        ),
+        (
+            r"(?i)\b(?:teh|recieve|seperate|occured|definately|grammer|alot|untill|becuase|wich|thier|beleive|enviroment|goverment|tommorow|adress|accomodate|begining|calender|commitee|independant|knowlege|libary|neccessary|occassion|prefered|proffesional|realy|refered|sucessful|truely|wether)\b",
             "Check the spelling of this word.",
         ),
     ]
@@ -96,7 +131,7 @@ def find_grammar_issues(text: str, use_languagetool: bool = False) -> List[Dict[
                     "offset": offset,
                 })
 
-    if use_languagetool:
+    if use_languagetool or bool(os.getenv("LT_URL", "").strip()):
         lt = _get_language_tool()
         if lt is not None:
             try:

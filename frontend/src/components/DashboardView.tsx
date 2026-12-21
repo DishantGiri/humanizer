@@ -310,7 +310,9 @@ export default function DashboardView({
                     <span className="chip">
                       Mode: {formatModeLabel(item.mode)}
                     </span>
-                    <span className="chip">Level {item.level}</span>
+                    <span className="chip">
+                      {({ 1: 'Light', 2: 'Balanced', 3: 'Advanced', 4: 'Ultra' } as Record<number, string>)[item.level] || `Level ${item.level}`}
+                    </span>
                     <span className="chip">{item.word_count} words</span>
                   </div>
                   <button

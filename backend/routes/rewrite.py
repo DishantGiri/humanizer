@@ -53,6 +53,7 @@ from services.dictionary_service import dictionary_capabilities, lookup_word
 from services.humanizer_engine import HybridHumanizerEngine
 from services.quality_evaluator import evaluate_document_quality
 from services.report_generator import export_analysis_csv, export_analysis_json
+from services.sentence_humanizer import SentenceHumanizeRequest, humanize_sentence_by_sentence
 from services.model_manager import get_model_manager
 from services.quality_analyzer import build_quality_analysis
 from services.readability_analyzer import count_prose_words
@@ -90,8 +91,8 @@ _LEVEL_TO_INTENSITY_NAME: dict[int, str] = {
 
 class RewriteRequest(WritingSettings):
     text: str = Field(..., min_length=1, description="The text to rewrite")
-    mode: RewriteMode = Field(default=RewriteMode.STANDARD, description="Rewrite style mode")
-    level: RewriteLevel = Field(default=RewriteLevel.MODERATE, description="Rewrite intensity level (1-4)")
+    mode: RewriteMode = Field(default=RewriteMode.NATURAL, description="Rewrite style mode")
+    level: RewriteLevel = Field(default=RewriteLevel.HEAVY, description="Rewrite intensity level (1-4)")
     intensity: Optional[str] = Field(default=None, description="Optional intensity alias (light, moderate, heavy, ultra)")
     preserve_markdown: Optional[bool] = Field(
         default=None,
@@ -516,7 +517,7 @@ def _execute_rewrite_pipeline(
         reading_time=reading_time,
         meaning_preserved=meaning_preserved,
         meaning_reason=meaning_reason,
-        editing_note=" ".join(notes),
+        editing_note=" ".join(dict.fromkeys(n.strip() for n in notes if n and n.strip())),
         detected_language=settings._language,
         style_comparison=profile_comparison(author, rewritten, settings._language) if author else None,
         keyword_counts=[
@@ -861,6 +862,54 @@ async def parse_uploaded_file(
         word_count=words,
         character_count=len(clean_extracted),
     )
+
+
+@router.post("/humanize")
+async def humanize_sentences_endpoint(
+    request: SentenceHumanizeRequest,
+    response: Response,
+    authorization: Optional[str] = Header(None),
+):
+    """
+    Sentence-by-sentence JSON humanization pipeline with span protection,
+    per-sentence validation, max-2 repair retries, and zero local synonym fallback.
+    Returns charged=False (HTTP 422) if validation fails after retries.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    user = get_optional_user_from_token(authorization)
+    user_id_str = user.id if user else "anonymous"
+    if is_rate_limited(f"humanize:{user_id_str}", limit=20, window_seconds=60):
+        raise HTTPException(status_code=429, detail="Rate limit exceeded. Please wait a minute.")
+
+    result = await humanize_sentence_by_sentence(request)
+    status_val = result.get("status")
+    if status_val == "too_short" or status_val == "too_long":
+        response.status_code = 400
+    elif status_val == "rewrite_failed":
+        response.status_code = 422
+    elif status_val == "success" and result.get("charged") and user:
+        q_inc = "UPDATE users SET usage_count = usage_count + 1 WHERE id = ?"
+        execute_query(q_inc, (user.id,))
+        stats = result.get("stats") or {}
+        hist_id = str(uuid.uuid4())
+        created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        execute_query(
+            """
+            INSERT INTO history (id, user_id, original_text, rewritten_text, mode, level, word_count, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                hist_id,
+                user.id,
+                request.text,
+                result["text"],
+                request.mode,
+                {"light": 1, "balanced": 2, "advanced": 3, "ultra": 4}.get(request.level, 3),
+                int(stats.get("words_out") or 0),
+                created_at,
+            ),
+        )
+    return result
 
 
 @router.post("/rewrite", response_model=RewriteResponse)

@@ -92,7 +92,9 @@ export function CheckResults({ stats, report }: { stats: TextStats; report: AICh
         </details>
       ))}
     </> : <>
-      <strong>{stats.grammar_issues_count || 0} possible grammar issues</strong>
+      <strong>
+        {stats.grammar_issues_count || 0} possible grammar {(stats.grammar_issues_count || 0) === 1 ? 'issue' : 'issues'}
+      </strong>
       <p>Review these excerpts in your draft. These rules can miss mistakes and flag intentional wording.</p>
       {issues.map((issue, index) => (
         <div className="grammar-finding" key={index}>

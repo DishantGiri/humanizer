@@ -158,7 +158,12 @@ def consistency_issue(source: str, candidate: str, allow_reorder: bool = False, 
         if Counter(_qualifiers(source, strict_only=True)) != Counter(_qualifiers(candidate, strict_only=True)):
             return "A condition or degree of certainty changed."
     else:
-        if Counter(_qualifiers(source)) != Counter(_qualifiers(candidate)):
+        if Counter(_qualifiers(source, strict_only=True)) != Counter(_qualifiers(candidate, strict_only=True)):
+            return "A condition or degree of certainty changed."
+        # Preserve hedging/uncertainty presence (e.g. "might"/"may"/"could"/"perhaps") without
+        # rejecting natural synonym swaps like "often" -> "frequently" or "usually" -> "typically".
+        _hedge_re = re.compile(r"\b(?:may|might|could|perhaps|possibly|probably|likely|unlikely)\b", re.I)
+        if bool(_hedge_re.search(source)) != bool(_hedge_re.search(candidate)):
             return "A condition or degree of certainty changed."
     src_trim, cand_trim = source.strip(), candidate.strip()
     if src_trim.count("?") != cand_trim.count("?") or (src_trim.endswith("?") and not cand_trim.endswith("?")):
@@ -168,29 +173,48 @@ def consistency_issue(source: str, candidate: str, allow_reorder: bool = False, 
     if not format_override and (source.count("**") != candidate.count("**") or source.count("](") != candidate.count("](")):
         return "Inline formatting changed."
     name_target_cand = re.sub(r"^#\s+[^\n]+\n*", "", candidate.strip()) if format_override else candidate
-    # In Heavy/Ultra/format-override mode, ensure original proper nouns stay present in the
-    # rewritten output (case-insensitive for capitalized geo words like "highways" / "Terai").
-    if allow_reorder:
-        cand_lower_words = {w.lower() for w in re.findall(r"\b\w+\b", candidate)}
-        missing_src_names = {
-            n for n in _names(source, allow_reorder=True)
-            if n.lower() not in cand_lower_words
-        }
-        if missing_src_names:
-            return "A name or acronym may have changed."
-    else:
-        for a, b in ((source, candidate), (name_target_cand, source)):
-            if not _names(a).issubset(set(re.findall(r"\b\w+\b", b))):
-                return "A name or acronym may have changed."
+    # Ensure original proper nouns stay present in the rewritten output without rejecting
+    # harmless explanatory acronyms or case changes like "Highway" -> "highways".
+    cand_lower_words = {w.lower() for w in re.findall(r"\b\w+\b", candidate)}
+    missing_src_names = {
+        n for n in _names(source, allow_reorder=allow_reorder)
+        if n.lower() not in cand_lower_words
+    }
+    if missing_src_names:
+        return "A name or acronym may have changed."
     if not allow_reorder:
-        # A name at the very start of a sentence is hard to distinguish from
-        # an ordinary capitalized word. Catch direct subject substitutions.
+        # Also catch direct proper-noun subject substitution in the exact same position
+        # (e.g. "Nora checked the totals." -> "Ben checked the totals."), without falsely
+        # flagging conjunctions/adverbs/modifiers ("Unlike" -> "While", "Today," -> "Nowadays,").
+        _NON_SUBJECT_OPENERS = _COMMON_CAPS | {
+            "Unlike", "Like", "Despite", "During", "Within", "Without", "Through",
+            "Across", "Around", "Between", "Among", "Beyond", "Before", "After",
+            "Until", "Whereas", "Though", "Today", "Nowadays", "Soon", "Later",
+            "Often", "Usually", "Sometimes", "Always", "Never", "Many", "Most",
+            "Some", "Several", "Few", "Both", "Each", "Every", "All", "Other",
+            "Another", "Such", "Here", "There", "Then", "Thus", "Hence", "Even",
+            "Only", "Just", "Simply", "Also", "Still", "Plus", "Next", "Last",
+            "Typically", "Generally", "Frequently", "Mostly", "Mainly", "Primarily",
+            "Notably", "Clearly", "Similarly", "Conversely", "Specifically",
+            "Especially", "Particularly", "Eventually", "Initially", "Previously",
+            "Currently", "Recently", "Ultimately", "Actually", "Indeed", "Besides",
+            "Otherwise", "While", "When", "Where", "Whether", "Since", "Because",
+            "Although", "Now", "Once", "If", "As",
+        }
         src_sents, cand_sents = sentences(source), sentences(candidate)
         if len(src_sents) == len(cand_sents):
             for a, b in zip(src_sents, cand_sents):
                 left, right = a.split(), b.split()
-                if (len(left) >= 3 and left[1:3] == right[1:3] and left[0] != right[0]
-                        and left[0].istitle() and right[0].istitle()):
+                if (
+                    len(left) >= 3 and len(right) >= 3
+                    and left[1:3] == right[1:3] and left[0] != right[0]
+                    and left[0].istitle() and right[0].istitle()
+                    and not left[0].endswith(",") and not right[0].endswith(",")
+                    and left[0].rstrip(",;:.") not in _NON_SUBJECT_OPENERS
+                    and right[0].rstrip(",;:.") not in _NON_SUBJECT_OPENERS
+                    and left[1].lower() not in {"and", "or", "but", "of", "in", "on", "at", "to", "for", "with", "as", "by", "from"}
+                    and not left[0].lower().endswith(("ing", "ly", "al", "ic", "ous", "ive"))
+                ):
                     return "The subject may have changed."
     return None
 
@@ -204,19 +228,20 @@ def candidate_issue(source: str, candidate: str, allow_reorder: bool = False, fo
     max_words = (
         max(before + 60, before * 1.90)
         if format_override
-        else (max(before + 15, before * 1.55) if allow_reorder else max(before + 4, before * 1.35))
+        else (max(before + 15, before * 1.55) if allow_reorder else max(before + 10, before * 1.40))
     )
     if after < min_ratio * before or after > max_words:
         return "Large change in length."
     original, revision = _content(source), _content(candidate)
-    min_vocab_overlap = 0.12 if allow_reorder else 0.22
+    min_vocab_overlap = 0.12 if allow_reorder else 0.18
     if len(original & revision) < max(len(original), len(revision)) * min_vocab_overlap:
         return "Too little shared vocabulary."
     if not allow_reorder:
         for a, b in ((source, revision), (candidate, original)):
             for sentence in sentences(a):
                 words = _content(sentence)
-                if len(words) >= 2 and not words & b:
+                # Only reject substantial sentences with zero shared content words (allows short natural rewrites)
+                if len(words) >= 4 and not words & b:
                     return "A sentence may have been lost or added."
     counts = Counter(sentences(source))
     if any(n > max(1, counts[s]) for s, n in Counter(sentences(candidate)).items()):
