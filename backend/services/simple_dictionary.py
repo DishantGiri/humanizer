@@ -90,23 +90,19 @@ def _simplify_segment(segment: str, phrases: Dict[str, str], words: Dict[str, st
 
         out = re.sub(pattern, _repl, out, flags=re.IGNORECASE)
 
-    # Single words — never touch ALL-CAPS acronyms or capitalized proper nouns
+    # Single words — never touch ALL-CAPS acronyms, proper nouns, or mismatched plural/tense forms
     def _word_sub(m: re.Match) -> str:
         tok = m.group(0)
         if tok.isupper() and len(tok) > 1:
             return tok
         key = tok.lower()
         repl = words.get(key)
-        if not repl and len(tok) >= 8 and tok.islower():
-            # Optional WordNet + wordfreq lookup for unmapped complex words
-            try:
-                from services.dictionary_service import get_contextual_simple_synonym
-                cand = get_contextual_simple_synonym(key, min_zipf=4.6)
-                if cand and len(cand) < len(tok):
-                    repl = cand
-            except Exception:
-                pass
         if not repl:
+            return tok
+        # Guard plural / 3rd-person -s agreement: don't swap an -s word for a non-s word (e.g. "problems" -> "job")
+        if key.endswith("s") and not key.endswith(("ss", "us", "is")) and not repl.lower().endswith("s"):
+            return tok
+        if not key.endswith("s") and repl.lower().endswith("s") and not repl.lower().endswith(("ss", "us", "is")):
             return tok
         return _apply_case(tok, repl)
 

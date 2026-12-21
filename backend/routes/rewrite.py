@@ -450,6 +450,7 @@ def _execute_rewrite_pipeline(
     nlp_data = analyze_text_nlp(rewritten)
 
     meaning_preserved = issue is None and qa["meaning_preserved"]
+    depth_pct = float(qa.get("paraphrasing_depth") or 0.0)
     meaning_reason = issue or (
         "Local consistency and text similarity checks passed. Review important facts."
         if meaning_preserved
@@ -464,10 +465,14 @@ def _execute_rewrite_pipeline(
     ai_check_data = qa["ai_check"]
     detector_checks_data = run_detector_checks(rewritten, include_external=False)
 
-    if changed and meaning_preserved and not (cached_output or custom or notes):
+    meaningful_change = changed and depth_pct >= 5.0
+    if changed and not meaningful_change:
+        notes.append("Minimal wording changed (< 5% depth). This request did not count toward your daily limit.")
+
+    if meaningful_change and meaning_preserved and not (cached_output or custom or notes):
         set_cached_rewrite(clean_text, cache_mode, level_val, rewritten)
 
-    if user and changed:
+    if user and meaningful_change:
         q_inc = "UPDATE users SET usage_count = usage_count + 1 WHERE id = ?"
         execute_query(q_inc, (user.id,))
 

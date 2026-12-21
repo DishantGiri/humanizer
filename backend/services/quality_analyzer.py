@@ -99,7 +99,7 @@ def compute_sentence_changes(original: str, rewritten: str) -> Dict[str, Any]:
                 })
 
     return {
-        "changed_sentences": changed_count,
+        "changed_sentences": min(changed_count, len(rew_sents)),
         "total_sentences": len(rew_sents),
         "sentence_changes": items,
     }

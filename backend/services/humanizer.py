@@ -166,13 +166,6 @@ class SevenStageHumanizeEngine:
             else:
                 for i, (source, draft) in enumerate(zip(originals, drafts)):
                     draft = draft.strip()
-                    if mode in (RewriteMode.NATURAL, RewriteMode.STANDARD, RewriteMode.FLUENCY, RewriteMode.SIMPLE) and not format_override:
-                        simplified = apply_simple_words(draft)
-                        if (
-                            not settings.changed_keyword(source, simplified)
-                            and not candidate_issue(source, simplified, allow_reorder=allow_reorder, format_override=format_override)
-                        ):
-                            draft = simplified
                     problem = candidate_issue(source, draft, allow_reorder=allow_reorder, format_override=format_override)
                     if settings.short_essay and not matches_short_essay(draft):
                         problem = (
@@ -227,7 +220,7 @@ class SevenStageHumanizeEngine:
                     # has already passed; use a generous style-cost ceiling so valid scholarly or
                     # structural rewrites are never discarded back to unchanged_original.
                     if i not in model_edits:
-                        allowed_delta = 20.0 if preserve_register else (10.0 if level_val >= RewriteLevel.HEAVY else 3.5)
+                        allowed_delta = 20.0 if preserve_register else (12.0 if level_val >= RewriteLevel.HEAVY else 8.0)
                     else:
                         allowed_delta = -0.01
                     if delta <= allowed_delta:
@@ -333,28 +326,10 @@ class SevenStageHumanizeEngine:
                             pass
 
             if not model_edits:
-                # If model edits weren't accepted yet, fall back to local edit if safer
-                for i, source in enumerate(originals):
-                    parts[2 * i] = local_edit(source)
-                if "".join(parts).split() != text.split():
-                    fallback_reason = "no_safe_model_improvement"
-                    if notes is not None:
-                        notes.append("The model draft offered no safe improvement over the local edit. The local edit was kept.")
-                else:
-                    fallback_reason = "unchanged_original"
-            else:
-                # Ensure no eligible paragraph is left completely untouched when safe edits exist
-                for i, source in enumerate(originals):
-                    if i not in model_edits and parts[2 * i].strip() == source.strip() and len(source.split()) >= 6:
-                        candidate = apply_simple_words(parts[2 * i]) if not preserve_register else parts[2 * i]
-                        if candidate.strip() == source.strip():
-                            candidate = local_edit(source)
-                        if (
-                            candidate.strip() != source.strip()
-                            and not settings.changed_keyword(source, candidate)
-                            and not candidate_issue(source, candidate, allow_reorder=allow_reorder, format_override=format_override)
-                        ):
-                            parts[2 * i] = candidate
+                # Never fall back to naive local synonym replacement; report rewrite_failed so usage is not charged.
+                fallback_reason = "rewrite_failed"
+                if notes is not None:
+                    notes.append("We could not rewrite this text safely after retries. No usage was charged.")
 
         result = "".join(parts)
         report = AICheckEngine.analyze(result).to_dict() if apply_detection_feedback else None
