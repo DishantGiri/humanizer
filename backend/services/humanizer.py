@@ -12,6 +12,7 @@ Stage 7: Correct only sections with identified problems.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import re
 import time
@@ -390,15 +391,68 @@ class SevenStageHumanizeEngine:
             render(collect)
             if not chunks:
                 return text
-            combined_out = rewrite_block("\n\n".join(chunks), structured=True)
-            revised = [p.strip() for p in _BREAK.split(combined_out)[::2] if p.strip()]
-            if len(revised) != len(chunks):
-                alt_revised = [ln.strip() for ln in combined_out.replace("\r\n", "\n").splitlines() if ln.strip()]
-                if len(alt_revised) == len(chunks):
-                    revised = alt_revised
-            if len(revised) != len(chunks):
-                # Fallback: process chunks individually instead of throwing away the whole rewrite
-                revised = [rewrite_block(c, structured=True) for c in chunks]
+
+            # Batch markdown prose into bounded ~350-word groups so long ChatGPT
+            # markdown articles never go out in one huge request (live-site >60s hang).
+            groups: list[list[str]] = []
+            cur_group: list[str] = []
+            cur_words = 0
+            for c in chunks:
+                cw = len(c.split())
+                if cur_group and cur_words + cw > 350:
+                    groups.append(cur_group)
+                    cur_group = [c]
+                    cur_words = cw
+                else:
+                    cur_group.append(c)
+                    cur_words += cw
+            if cur_group:
+                groups.append(cur_group)
+
+            deadline = time.monotonic() + 90.0
+            revised: list[str] = []
+            for group in groups:
+                check_not_cancelled(job_id)
+                if time.monotonic() >= deadline:
+                    revised.extend(group)
+                    if notes is not None:
+                        notes.append("Some later markdown sections were kept unchanged to avoid a timeout.")
+                    continue
+                if len(group) == 1:
+                    revised.append(rewrite_block(group[0], structured=True))
+                    continue
+                combined_out = rewrite_block("\n\n".join(group), structured=True)
+                parts = [p.strip() for p in _BREAK.split(combined_out)[::2] if p.strip()]
+                if len(parts) != len(group):
+                    alt_parts = [ln.strip() for ln in combined_out.replace("\r\n", "\n").splitlines() if ln.strip()]
+                    if len(alt_parts) == len(group):
+                        parts = alt_parts
+                if len(parts) == len(group):
+                    revised.extend(parts)
+                else:
+                    # Bounded parallel fallback (max 3 workers) with deadline — never 20+ serial retries.
+                    group_out = list(group)
+                    remaining_budget = max(0.0, deadline - time.monotonic())
+                    if remaining_budget > 5.0:
+                        with ThreadPoolExecutor(max_workers=min(3, len(group))) as pool:
+                            future_map = {
+                                pool.submit(rewrite_block, item, True): idx
+                                for idx, item in enumerate(group)
+                            }
+                            try:
+                                for fut in as_completed(future_map, timeout=min(45.0, remaining_budget)):
+                                    idx = future_map[fut]
+                                    try:
+                                        res = fut.result()
+                                        if res and res.strip():
+                                            group_out[idx] = res
+                                    except Exception:
+                                        pass
+                            except TimeoutError:
+                                if notes is not None:
+                                    notes.append("One markdown section timed out and kept its original wording.")
+                    revised.extend(group_out)
+
             edits = iter(revised)
             return render(lambda _: next(edits))
 

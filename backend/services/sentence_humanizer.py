@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 MIN_UNIVERSAL_WORDS = 5
 MAX_UNIVERSAL_WORDS = 10_000
+CHUNK_TIMEOUT_SECONDS = 45.0
 
 Mode = Literal["standard", "fluency", "natural", "professional", "academic", "creative"]
 Level = Literal["light", "balanced", "advanced", "ultra"]
@@ -153,6 +154,14 @@ UNIVERSAL INPUT — users paste ANY text. Handle every type perfectly:
   quotes and reference entries verbatim.
 - Mixed formatting/markdown: preserve markers, links, emphasis, meaningful line
   breaks. Protected tokens copied verbatim.
+- MARKDOWN SAFETY: headings (#, ##) and bold (**text**) are STRUCTURE, not
+  sentences. Never rewrite a heading, never count it as a sentence, never merge
+  a heading into the following paragraph, never output # or ** inside a
+  rewritten body sentence. Keep the same heading count/order; rewrite body only.
+- LONG TEXT SAFETY: you only ever receive one chunk (max ~800 words). Rewrite
+  only the sentence ids given. Never summarize, skip, or merge chunks. If a
+  sentence is very long, split it into two shorter sentences with same meaning.
+  Return JSON for every id, even if a sentence is a fragment.
 - Broken/ESL English, typos: fix grammar/flow, keep meaning and level; do not
   upgrade simple writing into complex academic prose unless that mode is chosen.
 - Non-English/mixed language: same language(s) and script; never translate.
@@ -708,6 +717,19 @@ def detect_content_type(text: str) -> str:
     return "article/general"
 
 
+def clean_inline(text: str) -> str:
+    """Strip inline markdown emphasis markers, keeping the words.
+
+    Inline **bold** / *italic* / __underline__ inside body text must never reach
+    the sentence splitter or LLM as raw markers. Code/links/math are already
+    protected as ⟦P..⟧ tokens before this runs.
+    """
+    text = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", text)
+    text = re.sub(r"(?<!\w)\*([^*\n]+)\*(?!\w)", r"\1", text)
+    text = re.sub(r"__([^_\n]+)__", r"\1", text)
+    return text
+
+
 def split_blocks(text: str) -> List[Dict[str, Any]]:
     """
     Split text into structural blocks while preserving markdown prefixes and line
@@ -733,7 +755,8 @@ def split_blocks(text: str) -> List[Dict[str, Any]]:
                     blocks.append({
                         "kind": "protected" if is_prot else "paragraph",
                         "prefix": "",
-                        "text": joined,
+                        "suffix": "",
+                        "text": joined if is_prot else clean_inline(joined),
                         "passthrough": is_prot,
                     })
                 para_buf.clear()
@@ -754,10 +777,17 @@ def split_blocks(text: str) -> List[Dict[str, Any]]:
             m_head = _HEADING_PREFIX_RE.match(stripped)
             if m_head:
                 _flush_para()
+                title = m_head.group(2).strip()
+                # "# **Title**" is the common ChatGPT paste format: strip bold markers
+                # for safe processing and restore them losslessly on output.
+                bold = len(title) >= 4 and title.startswith("**") and title.endswith("**")
+                if bold:
+                    title = title[2:-2].strip()
                 blocks.append({
                     "kind": "heading",
-                    "prefix": m_head.group(1),
-                    "text": m_head.group(2).strip(),
+                    "prefix": m_head.group(1) + ("**" if bold else ""),
+                    "suffix": "**" if bold else "",
+                    "text": title,
                     "passthrough": True,
                 })
                 continue
@@ -767,6 +797,7 @@ def split_blocks(text: str) -> List[Dict[str, Any]]:
                 blocks.append({
                     "kind": "table",
                     "prefix": "",
+                    "suffix": "",
                     "text": stripped,
                     "passthrough": True,
                 })
@@ -780,7 +811,8 @@ def split_blocks(text: str) -> List[Dict[str, Any]]:
                 blocks.append({
                     "kind": "list",
                     "prefix": m_list.group(1),
-                    "text": item_text,
+                    "suffix": "",
+                    "text": item_text if is_prot else clean_inline(item_text),
                     "passthrough": is_prot,
                 })
                 continue
@@ -793,7 +825,8 @@ def split_blocks(text: str) -> List[Dict[str, Any]]:
                 blocks.append({
                     "kind": "quote",
                     "prefix": m_quote.group(1),
-                    "text": quote_text,
+                    "suffix": "",
+                    "text": quote_text if is_prot else clean_inline(quote_text),
                     "passthrough": is_prot,
                 })
                 continue
@@ -828,6 +861,7 @@ def build_sentences(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     for p_idx, block in enumerate(blocks, start=1):
         kind = str(block.get("kind") or "paragraph")
         prefix = str(block.get("prefix") or "")
+        suffix = str(block.get("suffix") or "")
         passthrough = bool(block.get("passthrough") or kind in ("heading", "table", "protected"))
         if passthrough:
             sid += 1
@@ -837,6 +871,7 @@ def build_sentences(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "text": block["text"],
                 "kind": kind,
                 "prefix": prefix,
+                "suffix": suffix,
                 "heading": kind == "heading",
                 "passthrough": True,
             })
@@ -852,6 +887,7 @@ def build_sentences(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "text": sent,
                 "kind": kind,
                 "prefix": prefix if j == 0 else "",
+                "suffix": suffix if j == len(segs) - 1 else "",
                 "heading": False,
                 "passthrough": False,
             })
@@ -1078,14 +1114,15 @@ def _reassemble_sentences(
     for s in sentences:
         p = s["paragraph"]
         prefix = s.get("prefix", "")
+        suffix = s.get("suffix", "")
         block_kinds[p] = s.get("kind", "paragraph")
         if s.get("passthrough"):
-            piece = f"{prefix}{s['text']}"
+            piece = f"{prefix}{s['text']}{suffix}"
         else:
             cand = (rewritten.get(s["id"]) or s["text"]).strip()
             if prefix and cand.startswith(prefix):
                 cand = cand[len(prefix):].lstrip()
-            piece = f"{prefix}{cand}"
+            piece = f"{prefix}{cand}{suffix}"
         block_texts[p] = (block_texts[p] + " " + piece) if p in block_texts else piece
 
     parts: List[str] = []
@@ -1300,17 +1337,30 @@ async def humanize_sentence_by_sentence(
 
     async def _run(chunk: List[Dict[str, Any]]) -> Dict[int, str]:
         async with semaphore:
-            return await asyncio.to_thread(_rewrite_chunk_sync, chunk, req, glossary, rw, content_type)
+            return await asyncio.wait_for(
+                asyncio.to_thread(_rewrite_chunk_sync, chunk, req, glossary, rw, content_type),
+                timeout=CHUNK_TIMEOUT_SECONDS,
+            )
 
     try:
         results = await asyncio.gather(*(_run(c) for c in chunks))
+    except asyncio.TimeoutError:
+        logger.warning("Sentence humanize chunk timed out after %.0fs.", CHUNK_TIMEOUT_SECONDS)
+        return {
+            "status": "rewrite_failed",
+            "charged": False,
+            "content_type": content_type,
+            "message": "The rewriting model took too long on a section. No usage was charged. Your text is unchanged — please retry.",
+            "error_type": "TimeoutError",
+        }
     except Exception as err:
         logger.warning("Sentence humanize provider failure (%s).", type(err).__name__)
         return {
             "status": "rewrite_failed",
             "charged": False,
             "content_type": content_type,
-            "message": "We could not reach the rewriting model right now. No usage was charged.",
+            "message": "We could not reach the rewriting model right now. No usage was charged. Your text is unchanged — please retry.",
+            "error_type": type(err).__name__,
         }
 
     rewritten: Dict[int, str] = {}
@@ -1367,12 +1417,15 @@ async def humanize_sentence_by_sentence(
         )
         if targets:
             try:
-                patched = await asyncio.to_thread(
-                    _run_hard_word_and_signal_pass_sync,
-                    targets,
-                    rewritten,
-                    req,
-                    rw,
+                patched = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        _run_hard_word_and_signal_pass_sync,
+                        targets,
+                        rewritten,
+                        req,
+                        rw,
+                    ),
+                    timeout=CHUNK_TIMEOUT_SECONDS,
                 )
             except Exception as err:
                 logger.info("Stage 2 hard-word/signal pass skipped (%s).", type(err).__name__)
@@ -1504,21 +1557,34 @@ async def fix_flagged_sentences(
 
     rw = rewriter or TextRewriter()
     try:
-        patched = await asyncio.to_thread(
-            _run_targeted_signal_repair_sync,
-            targets,
-            current_texts,
-            req,
-            rw,
-            allow_small_edit=True,
+        patched = await asyncio.wait_for(
+            asyncio.to_thread(
+                _run_targeted_signal_repair_sync,
+                targets,
+                current_texts,
+                req,
+                rw,
+                allow_small_edit=True,
+            ),
+            timeout=CHUNK_TIMEOUT_SECONDS,
         )
+    except asyncio.TimeoutError:
+        logger.warning("Fix-flagged pass timed out after %.0fs.", CHUNK_TIMEOUT_SECONDS)
+        return {
+            "status": "rewrite_failed",
+            "charged": False,
+            "content_type": content_type,
+            "message": "The rewriting model took too long. No usage was charged. Your text is unchanged — please retry.",
+            "error_type": "TimeoutError",
+        }
     except Exception as err:
         logger.warning("Fix-flagged provider failure (%s).", type(err).__name__)
         return {
             "status": "rewrite_failed",
             "charged": False,
             "content_type": content_type,
-            "message": "We could not reach the rewriting model right now. No usage was charged.",
+            "message": "We could not reach the rewriting model right now. No usage was charged. Your text is unchanged — please retry.",
+            "error_type": type(err).__name__,
         }
 
     if not patched:

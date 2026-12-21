@@ -72,6 +72,43 @@ import {
   type User as UserType,
 } from '@/lib/api';
 
+// ── Local Render Error Boundary (keeps input editor alive on preview crashes) ──
+
+class RenderErrorBoundary extends React.Component<
+  { fallback: React.ReactNode; resetKey?: string; children: React.ReactNode },
+  { hasError: boolean; lastKey?: string }
+> {
+  constructor(props: { fallback: React.ReactNode; resetKey?: string; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, lastKey: props.resetKey };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  static getDerivedStateFromProps(
+    nextProps: { resetKey?: string },
+    prevState: { hasError: boolean; lastKey?: string },
+  ) {
+    if (nextProps.resetKey !== prevState.lastKey) {
+      return { hasError: false, lastKey: nextProps.resetKey };
+    }
+    return null;
+  }
+
+  componentDidCatch(err: Error) {
+    console.error('Preview render error contained:', err);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return this.props.fallback;
+    }
+    return this.props.children;
+  }
+}
+
 // ── Dynamically Loaded Views (Code Splitting for Fast Initial Load) ────────
 
 const ViewSkeleton = () => (
@@ -1357,13 +1394,25 @@ export default function DashboardPage() {
                   </div>
 
                   {inputIsMarkdown && inputViewMode === 'wysiwyg' ? (
-                    <div
-                      className="md-input-preview"
-                      onDoubleClick={() => setInputViewMode('edit')}
-                      title="Double-click to edit raw Markdown"
+                    <RenderErrorBoundary
+                      resetKey={inputText.slice(0, 80) + ':' + inputText.length}
+                      fallback={
+                        <TextInput
+                          value={inputText}
+                          onChange={setInputText}
+                          onPaste={handleInputPaste}
+                          placeholder={checking ? "Paste the text you want to check…" : "Paste your draft here or upload a document…"}
+                        />
+                      }
                     >
-                      <MarkdownRenderer content={inputText} />
-                    </div>
+                      <div
+                        className="md-input-preview"
+                        onDoubleClick={() => setInputViewMode('edit')}
+                        title="Double-click to edit raw Markdown"
+                      >
+                        <MarkdownRenderer content={inputText} />
+                      </div>
+                    </RenderErrorBoundary>
                   ) : (
                     <TextInput
                       value={inputText}
@@ -1605,32 +1654,49 @@ export default function DashboardPage() {
                     )}
 
                     <div className="output-text-content">
-                      {outputIsMarkdown && outputViewMode === 'wysiwyg' ? (
-                        <MarkdownRenderer content={outputText} />
-                      ) : highlightChanges && result?.word_diff?.length ? (
-                        <HighlightedOutputText
-                          text={outputText}
-                          wordDiff={result.word_diff}
-                          style={{
-                            fontFamily: 'var(--font-body, "Inter", sans-serif)',
-                            fontSize: '0.95rem',
-                            lineHeight: '1.7',
-                            color: 'var(--text-primary, #F8FAFC)',
-                          }}
-                        />
-                      ) : (
-                        <div
-                          style={{
-                            whiteSpace: 'pre-wrap',
-                            fontFamily: 'var(--font-body, "Inter", sans-serif)',
-                            fontSize: '0.95rem',
-                            lineHeight: '1.7',
-                            color: 'var(--text-primary, #F8FAFC)',
-                          }}
-                        >
-                          {outputText}
-                        </div>
-                      )}
+                      <RenderErrorBoundary
+                        resetKey={outputText.slice(0, 80) + ':' + outputText.length + ':' + outputViewMode}
+                        fallback={
+                          <div
+                            style={{
+                              whiteSpace: 'pre-wrap',
+                              fontFamily: 'var(--font-body, "Inter", sans-serif)',
+                              fontSize: '0.95rem',
+                              lineHeight: '1.7',
+                              color: 'var(--text-primary, #F8FAFC)',
+                            }}
+                          >
+                            {outputText}
+                          </div>
+                        }
+                      >
+                        {outputIsMarkdown && outputViewMode === 'wysiwyg' ? (
+                          <MarkdownRenderer content={outputText} />
+                        ) : highlightChanges && result?.word_diff?.length ? (
+                          <HighlightedOutputText
+                            text={outputText}
+                            wordDiff={result.word_diff}
+                            style={{
+                              fontFamily: 'var(--font-body, "Inter", sans-serif)',
+                              fontSize: '0.95rem',
+                              lineHeight: '1.7',
+                              color: 'var(--text-primary, #F8FAFC)',
+                            }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              whiteSpace: 'pre-wrap',
+                              fontFamily: 'var(--font-body, "Inter", sans-serif)',
+                              fontSize: '0.95rem',
+                              lineHeight: '1.7',
+                              color: 'var(--text-primary, #F8FAFC)',
+                            }}
+                          >
+                            {outputText}
+                          </div>
+                        )}
+                      </RenderErrorBoundary>
                     </div>
 
                     <div className="card-footer-bar">
@@ -1676,18 +1742,27 @@ export default function DashboardPage() {
 
 
                     <div style={{ padding: '14px 20px 20px 20px' }}>
-                      <DiffView
-                        wordDiff={result ? result.word_diff : []}
-                        original={result?.original_text ?? inputText}
-                        rewritten={outputText}
-                        isMarkdown={outputIsMarkdown}
-                        sentenceChanges={result?.sentence_changes ?? []}
-                        paragraphChanges={result?.paragraph_changes ?? []}
-                        onToggleSentence={handleToggleSentence}
-                        onToggleParagraph={handleToggleParagraph}
-                        onRequestAlternatives={handleRequestAlternatives}
-                        onApplySentenceAlternative={handleApplySentenceAlternative}
-                      />
+                      <RenderErrorBoundary
+                        resetKey={outputText.slice(0, 80) + ':' + outputText.length + ':diff'}
+                        fallback={
+                          <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary, #94a3b8)' }}>
+                            Detailed diff view could not render for this formatting. Your input and rewritten text are preserved above.
+                          </p>
+                        }
+                      >
+                        <DiffView
+                          wordDiff={result ? result.word_diff : []}
+                          original={result?.original_text ?? inputText}
+                          rewritten={outputText}
+                          isMarkdown={outputIsMarkdown}
+                          sentenceChanges={result?.sentence_changes ?? []}
+                          paragraphChanges={result?.paragraph_changes ?? []}
+                          onToggleSentence={handleToggleSentence}
+                          onToggleParagraph={handleToggleParagraph}
+                          onRequestAlternatives={handleRequestAlternatives}
+                          onApplySentenceAlternative={handleApplySentenceAlternative}
+                        />
+                      </RenderErrorBoundary>
                     </div>
 
                     {activeDetectorReport && (

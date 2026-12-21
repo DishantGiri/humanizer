@@ -50,6 +50,7 @@ from services.document_processor import (
 )
 from services.detector_checker import run_detector_checks
 from services.dictionary_service import dictionary_capabilities, lookup_word
+from services.document_restructurer import RestructureRequest, restructure_document
 from services.humanizer_engine import HybridHumanizerEngine
 from services.quality_evaluator import evaluate_document_quality
 from services.report_generator import export_analysis_csv, export_analysis_json
@@ -886,7 +887,17 @@ async def humanize_sentences_endpoint(
     if is_rate_limited(f"humanize:{user_id_str}", limit=20, window_seconds=60):
         raise HTTPException(status_code=429, detail="Rate limit exceeded. Please wait a minute.")
 
-    result = await humanize_sentence_by_sentence(request)
+    try:
+        result = await humanize_sentence_by_sentence(request)
+    except Exception as exc:
+        logger.exception("Unhandled error in /api/humanize (%s)", type(exc).__name__)
+        response.status_code = 422
+        return {
+            "status": "rewrite_failed",
+            "charged": False,
+            "message": "We could not rewrite this text safely. No usage was charged. Your text is unchanged — please retry.",
+            "error_type": type(exc).__name__,
+        }
     status_val = result.get("status")
     if status_val == "too_short" or status_val == "too_long":
         response.status_code = 400
@@ -939,7 +950,17 @@ async def humanize_fix_flagged_endpoint(
     if is_rate_limited(f"humanize-fix:{user_id_str}", limit=20, window_seconds=60):
         raise HTTPException(status_code=429, detail="Rate limit exceeded. Please wait a minute.")
 
-    result = await fix_flagged_sentences(request)
+    try:
+        result = await fix_flagged_sentences(request)
+    except Exception as exc:
+        logger.exception("Unhandled error in /api/humanize/fix-flagged (%s)", type(exc).__name__)
+        response.status_code = 422
+        return {
+            "status": "rewrite_failed",
+            "charged": False,
+            "message": "We could not rewrite this text safely. No usage was charged. Your text is unchanged — please retry.",
+            "error_type": type(exc).__name__,
+        }
     status_val = result.get("status")
     if status_val in ("too_short", "too_long"):
         response.status_code = 400
@@ -947,6 +968,60 @@ async def humanize_fix_flagged_endpoint(
         response.status_code = 422
     elif status_val == "success" and result.get("charged") and result.get("fixed_sentence_count", 0) > 0 and user:
         execute_query("UPDATE users SET usage_count = usage_count + 1 WHERE id = ?", (user.id,))
+    return result
+
+
+@router.post("/humanize/restructure")
+async def humanize_restructure_endpoint(
+    request: RestructureRequest,
+    response: Response,
+    authorization: Optional[str] = Header(None),
+):
+    """Dedicated Document Restructuring Engine (primary reconstruction feature for Ultra mode)."""
+    response.headers["Cache-Control"] = "no-store"
+    user = get_optional_user_from_token(authorization)
+    user_id_str = user.id if user else "anonymous"
+    if is_rate_limited(f"humanize-restructure:{user_id_str}", limit=15, window_seconds=60):
+        raise HTTPException(status_code=429, detail="Rate limit exceeded. Please wait a minute.")
+
+    try:
+        result = await restructure_document(request)
+    except Exception as exc:
+        logger.exception("Unhandled error in /api/humanize/restructure (%s)", type(exc).__name__)
+        response.status_code = 422
+        return {
+            "status": "rewrite_failed",
+            "charged": False,
+            "message": "We could not restructure this document safely. No usage was charged. Your text is unchanged — please retry.",
+            "error_type": type(exc).__name__,
+        }
+
+    status_val = result.get("status")
+    if status_val in ("too_short", "too_long"):
+        response.status_code = 400
+    elif status_val == "rewrite_failed":
+        response.status_code = 422
+    elif status_val == "success" and result.get("charged") and user:
+        execute_query("UPDATE users SET usage_count = usage_count + 1 WHERE id = ?", (user.id,))
+        stats = result.get("structure_diff") or {}
+        hist_id = str(uuid.uuid4())
+        created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        execute_query(
+            """
+            INSERT INTO history (id, user_id, original_text, rewritten_text, mode, level, word_count, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                hist_id,
+                user.id,
+                request.text,
+                result["text"],
+                request.mode,
+                {"light": 1, "balanced": 2, "advanced": 3, "ultra": 4}.get(request.level, 4),
+                int(stats.get("words_out") or 0),
+                created_at,
+            ),
+        )
     return result
 
 

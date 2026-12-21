@@ -23,7 +23,7 @@ const TABLE_DELIMITER_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?::?-{3,}:?\s*\|?)?
 const CODE_FENCE_RE = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
 const ATX_HEADING_RE = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const SETEXT_RE = /^\s{0,3}(={3,}|-{3,})\s*$/;
-const HR_RE = /^\s{0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/;
+const HR_RE = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})(?:[ \t]+[-*_]+)*\s*$/;
 const BLOCKQUOTE_RE = /^\s{0,3}>\s?(.*)$/;
 const UNORDERED_LIST_RE = /^\s{0,3}[-*+]\s+(.*)$/;
 const ORDERED_LIST_RE = /^\s{0,3}\d+[.)]\s+(.*)$/;

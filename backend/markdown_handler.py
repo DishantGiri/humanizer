@@ -18,7 +18,7 @@ _ATX_HEADING_DETECT_RE = re.compile(r"^\s{0,3}#{1,6}\s+\S", re.MULTILINE)
 _SETEXT_UNDERLINE_RE = re.compile(r"^\s{0,3}(={3,}|-{3,})\s*$")
 _TABLE_DELIMITER_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?::?-{3,}:?\s*\|?)?\s*$")
 _CODE_FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
-_HR_RE = re.compile(r"^\s{0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$")
+_HR_RE = re.compile(r"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})(?:[ \t]+[-*_]+)*\s*$")
 _BLOCKQUOTE_RE = re.compile(r"^(\s{0,3}(?:>\s*)+)(.*)$")
 _LIST_ITEM_RE = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s+)(.*)$")
 _LIST_KEY_COLON_BEFORE_RE = re.compile(r"^(\*\*[^*\n]+?:\*\*\s+)(.+)$")
@@ -58,7 +58,7 @@ def has_markdown_syntax(text: str) -> bool:
         return True
     if re.search(r"^\s{0,3}>\s+\S", normalized, re.MULTILINE):
         return True
-    if re.search(r"^\s{0,3}(?:[-*_]\s*){3,}$", normalized, re.MULTILINE):
+    if re.search(r"^\s{0,3}(?:-{3,}|\*{3,}|_{3,})(?:[ \t]+[-*_]+)*\s*$", normalized, re.MULTILINE):
         return True
     if re.search(r"!?\[[^\]\n]+\]\([^)\n]+\)", normalized):
         return True
